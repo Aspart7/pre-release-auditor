@@ -239,6 +239,7 @@ export async function auditPublicPage(
     return {
       requestedUrl: displayPageAddress(target),
       finalUrl: displayPageAddress(current),
+      urlParametersStripped: Boolean(target.search || current.search),
       checkedAt: new Date().toISOString(),
       durationMs: Math.round(performance.now() - start),
       https,

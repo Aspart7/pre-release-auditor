@@ -41,6 +41,7 @@ export interface PageCoverage {
 export interface PublicPageReport {
   requestedUrl: string;
   finalUrl: string;
+  urlParametersStripped: boolean;
   status: number;
   contentType: string | null;
   checkedAt: string;

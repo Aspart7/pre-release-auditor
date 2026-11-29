@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Globe, LoaderCircle } from "lucide-react";
 import { BrowserSiteAudit } from "@/components/BrowserSiteAudit";
+import { PublicBrowserPreview } from "@/components/PublicBrowserPreview";
 import { PublicUrlFindings } from "@/components/PublicUrlFindings";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicAuditErrorCode, PublicAuditResponse, PublicPageReport } from "@/lib/audit/public-page-types";
@@ -182,6 +183,11 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
               {new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(report.checkedAt))}
             </time>
           </header>
+          <PublicBrowserPreview
+            key={report.checkedAt}
+            url={report.status >= 200 && report.status < 300 && !report.urlParametersStripped ? report.finalUrl : null}
+            lang={lang}
+          />
           <PublicUrlFindings report={report} lang={lang} />
           <dl className="grid gap-3 rounded-xl bg-[#0D1321] p-4 text-sm sm:grid-cols-2">
             <div><dt className="text-[#B5B1A7]">{t.requested}</dt><dd className="break-all">{report.requestedUrl}</dd></div>

@@ -5,12 +5,14 @@ import { chromium, type Browser, type BrowserContext } from "playwright-core";
 import { browserDisplayAddress, browserNavigationPath } from "./browser-scope";
 import type { BrowserIssue, BrowserPageResult } from "./browser-types";
 import type { BrowserHttpResponse } from "./browser-http";
+import { isStatefulPublicPath } from "./public-markup";
 
 type Transport = (url: URL, signal: AbortSignal, method: "GET" | "HEAD", limit: number) => Promise<BrowserHttpResponse>;
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const PAGE_BYTES = 12 * 1024 * 1024;
 const REQUEST_LIMIT = 65;
 const OBSERVED_RESOURCES = new Set(["script", "stylesheet", "image", "font", "document", "fetch", "xhr", "media"]);
+const PUBLIC_PAGE_ASSETS = new Set(["script", "stylesheet", "image", "font"]);
 
 async function denyProxy(): Promise<{ server: Server; address: string }> {
   const server = createServer((_request, response) => {
@@ -77,7 +79,7 @@ function errorLocation(error: Error, origin: URL): string {
   return "";
 }
 
-async function inspectPage(browser: Browser, origin: URL, path: string, transport: Transport): Promise<BrowserPageResult> {
+async function inspectPage(browser: Browser, origin: URL, path: string, transport: Transport, publicPreview: boolean): Promise<BrowserPageResult> {
   const target = new URL(path, origin);
   let context: BrowserContext | null = null;
   const issues = new Map<string, BrowserIssue>();
@@ -91,6 +93,10 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   let requested = 0;
   let transferred = 0;
   let skippedNavigation = false;
+  const navigationPaths = new Set([path]);
+  const requestLimit = publicPreview ? 24 : REQUEST_LIMIT;
+  const pageBytes = publicPreview ? 5 * 1024 * 1024 : PAGE_BYTES;
+  const resourceLimit = publicPreview ? 1024 * 1024 : RESOURCE_LIMIT;
   const deadline = AbortSignal.timeout(10_000);
 
   try {
@@ -102,7 +108,7 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
     const page = await context.newPage();
     context.on("page", (popup) => { if (popup !== page) void popup.close().catch(() => undefined); });
     page.on("pageerror", (error) => add({
-      kind: "javascript", address: browserDisplayAddress(page.url()) || result.finalAddress,
+      kind: "javascript", address: publicPreview ? result.finalAddress : browserDisplayAddress(page.url()) || result.finalAddress,
       detail: displayError(error.message || error.name) + errorLocation(error, origin),
     }));
     page.on("dialog", (dialog) => { void dialog.dismiss().catch(() => undefined); });
@@ -115,10 +121,12 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
       if (navigation) {
         try { navigation = request.frame() === page.mainFrame(); } catch {}
       }
+      const pathInScope = navigation ? navigationPaths.has(url.pathname) : PUBLIC_PAGE_ASSETS.has(request.resourceType());
       const permitted = url.origin === origin.origin && !url.username && !url.password &&
         (method === "GET" || method === "HEAD") &&
-        (!navigation || browserNavigationPath(url.href, origin) !== null);
-      if (!permitted || requested >= REQUEST_LIMIT || transferred >= PAGE_BYTES || deadline.aborted) {
+        (!navigation || browserNavigationPath(url.href, origin) !== null) &&
+        (!publicPreview || (pathInScope && !isStatefulPublicPath(url.pathname)));
+      if (!permitted || requested >= requestLimit || transferred >= pageBytes || deadline.aborted) {
         result.skippedRequests++;
         result.limited ||= permitted;
         skippedNavigation ||= navigation;
@@ -128,8 +136,8 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
       requested++;
       const address = browserDisplayAddress(url.href);
       try {
-        const response = await transport(url, AbortSignal.any([deadline, AbortSignal.timeout(3600)]), method, RESOURCE_LIMIT);
-        if (response.body.length + transferred > PAGE_BYTES) {
+        const response = await transport(url, AbortSignal.any([deadline, AbortSignal.timeout(3600)]), method, resourceLimit);
+        if (response.body.length + transferred > pageBytes) {
           result.limited = true;
           result.skippedRequests++;
           await route.abort().catch(() => undefined);
@@ -152,12 +160,14 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
         if (response.status >= 300 && response.status < 400 && response.headers.location) {
           const next = new URL(response.headers.location, url);
           if (next.origin !== origin.origin || next.username || next.password ||
-              (navigation && browserNavigationPath(next.href, origin) === null)) {
+              (navigation && browserNavigationPath(next.href, origin) === null) ||
+              (publicPreview && isStatefulPublicPath(next.pathname))) {
             result.skippedRequests++;
             skippedNavigation ||= navigation;
             await route.abort().catch(() => undefined);
             return;
           }
+          if (publicPreview && navigation) navigationPaths.add(next.pathname);
         }
         await route.fulfill(response);
       } catch (cause) {
@@ -178,7 +188,7 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
         await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
         await page.waitForTimeout(450);
         const rendered = new URL(page.url());
-        if (rendered.origin === origin.origin) {
+        if (!publicPreview && rendered.origin === origin.origin) {
           result.finalAddress = browserDisplayAddress(rendered.href);
           const hrefs = await page.locator("a[href]").evaluateAll((elements) =>
             elements.slice(0, 1000).flatMap((element) =>
@@ -199,17 +209,27 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   return result;
 }
 
-export async function auditBrowserPages(origin: URL, paths: string[], transport: Transport): Promise<BrowserPageResult[]> {
+async function runBrowser(origin: URL, paths: string[], transport: Transport, publicPreview: boolean) {
   const { server, address } = await denyProxy();
   let browser: Browser | null = null;
   try {
     browser = await launchBrowser(address);
     const results: BrowserPageResult[] = [];
-    for (const path of paths) results.push(await inspectPage(browser, origin, path, transport));
+    for (const path of paths) results.push(await inspectPage(browser, origin, path, transport, publicPreview));
     return results;
   } finally {
     await browser?.close().catch(() => undefined);
     server.closeAllConnections();
     server.close();
   }
+}
+
+export function auditBrowserPages(origin: URL, paths: string[], transport: Transport): Promise<BrowserPageResult[]> {
+  return runBrowser(origin, paths, transport, false);
+}
+
+export async function auditPublicBrowserPage(origin: URL, path: string, transport: Transport): Promise<BrowserPageResult> {
+  const [page] = await runBrowser(origin, [path], transport, true);
+  if (!page) throw new Error("browser_unavailable");
+  return page;
 }

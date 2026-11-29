@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/": ["./public/reports/*.json"],
     "/api/audit/browser": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/audit/browser-preview": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/api/audit/live": [
       "./src/app/api/stand/*/profile/route.ts",
       "./fixtures/*.json",
