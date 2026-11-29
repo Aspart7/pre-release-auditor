@@ -12,6 +12,7 @@ const copy = {
     intro: "Вставьте ссылку. Проверим, открывается ли страница, работают ли ссылки и файлы на её сайте и что стоит поправить в настройках безопасности.",
     label: "Адрес страницы",
     submit: "Проверить страницу",
+    preparing: "Загружаем форму…",
     checking: "Проверяем страницу…",
     hint: "Подходит для публичных страниц HTTP и HTTPS.",
     result: "Отчёт по странице",
@@ -46,6 +47,7 @@ const copy = {
     intro: "Enter a page URL to check its links, files, and visible security settings. The report shows what to fix.",
     label: "Page URL",
     submit: "Check page",
+    preparing: "Loading the form…",
     checking: "Checking the page…",
     hint: "Works with public HTTP and HTTPS pages.",
     result: "Page report",
@@ -86,8 +88,11 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
   const [report, setReport] = useState<PublicPageReport | null>(null);
   const [error, setError] = useState<PublicAuditErrorCode | null>(null);
   const [pending, setPending] = useState(false);
+  const [ready, setReady] = useState(false);
   const inFlight = useRef(false);
   const reportHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => setReady(true), []);
 
   useEffect(() => {
     if (report) reportHeading.current?.focus();
@@ -134,7 +139,7 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
         <Globe className="h-6 w-6 text-[#FFB45B]" aria-hidden="true" />
         <h1 className="font-display text-3xl font-bold text-[#F4F0E8] sm:text-5xl">{t.heading}</h1>
         <p className="text-base leading-relaxed text-[#E3DFD6] sm:text-lg">{t.intro}</p>
-        <form onSubmit={handleSubmit} aria-busy={pending} className="space-y-2">
+        <form onSubmit={handleSubmit} aria-busy={!ready || pending} className="space-y-2">
           <label htmlFor="public-page-url" className="block text-sm font-semibold text-[#F4F0E8]">{t.label}</label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -144,6 +149,7 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
               autoComplete="url"
               spellCheck={false}
               maxLength={2048}
+              disabled={!ready}
               aria-describedby="public-page-hint"
               aria-invalid={error === "invalid_url" || error === "restricted_url" ? true : undefined}
               value={url}
@@ -153,11 +159,11 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
             />
             <button
               type="submit"
-              disabled={pending}
+              disabled={!ready || pending}
               className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#FFB45B] px-5 text-sm font-bold text-[#101625] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B] disabled:cursor-wait disabled:opacity-70"
             >
-              {pending ? <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" /> : <ArrowRight className="h-4 w-4" aria-hidden="true" />}
-              {pending ? t.checking : t.submit}
+              {!ready || pending ? <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" /> : <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+              {!ready ? t.preparing : pending ? t.checking : t.submit}
             </button>
           </div>
           <p id="public-page-hint" className="text-sm text-[#B5B1A7]">{t.hint}</p>
