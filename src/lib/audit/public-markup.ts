@@ -44,8 +44,12 @@ function pathForScreening(path: string): string {
   try { return decodeURIComponent(path); } catch { return path; }
 }
 
+export function isStatefulPublicPath(path: string): boolean {
+  return STATEFUL_PATH.test(pathForScreening(path));
+}
+
 function probeKey(url: URL, page: URL): string | null {
-  if (url.origin !== page.origin || url.search || STATEFUL_PATH.test(pathForScreening(url.pathname))) return null;
+  if (url.origin !== page.origin || url.search || isStatefulPublicPath(url.pathname)) return null;
   url.hash = "";
   if (url.href === page.href || (url.pathname === page.pathname && url.origin === page.origin)) return null;
   return url.href;
