@@ -42,6 +42,19 @@ export function checkSourceApiContract(
 ): AuditCheckItem {
   const relPath = `src/app/api/stand/${version}/profile/route.ts`;
   const absPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(absPath)) {
+    return {
+      id: "sec-api-contract",
+      category: "security",
+      title: "Контракт публичного API (/profile)",
+      status: "inconclusive",
+      expected: `Только разрешённые поля контракта: ${PUBLIC_PROFILE_CONTRACT.join(", ")}`,
+      actual: "Проверка не завершилась: файл обработчика недоступен в серверном бандле",
+      impact: "Не удалось прочитать исходник маршрута.",
+      suggestedFix: "Передать outputFileTracingIncludes в next.config.ts.",
+      evidence: { filePath: relPath, route: `/api/stand/${version}/profile` },
+    };
+  }
   const raw = fs.readFileSync(absPath, "utf8");
   const parsed = extractJsonObjectKeys(raw);
 
