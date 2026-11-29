@@ -1,10 +1,31 @@
-export type BrowserIssueKind = "navigation_http" | "navigation_failed" | "resource_http" | "resource_failed" | "javascript";
+export type BrowserIssueKind = "navigation_http" | "navigation_failed" | "resource_http" | "resource_failed"
+  | "javascript" | "console" | "csp" | "mixed_content";
+
+export type BrowserSkipReason =
+  | "outside_origin" | "credentials" | "method" | "navigation_scope" | "request_type"
+  | "action_path" | "request_budget" | "byte_budget" | "deadline" | "resource_size"
+  | "redirect_scope" | "download" | "websocket";
+
+export interface BrowserSkippedRequest {
+  reason: BrowserSkipReason;
+  address: string;
+  method: string;
+  type: string;
+}
 
 export interface BrowserIssue {
   kind: BrowserIssueKind;
   address: string;
   detail?: string;
   status?: number;
+  requiresConfirmation?: boolean;
+}
+
+export interface BrowserLoadMetrics {
+  lcpMs: number | null;
+  cls: number | null;
+  longTasks: number | null;
+  sampleMs: number;
 }
 
 export interface BrowserPageResult {
@@ -14,6 +35,8 @@ export interface BrowserPageResult {
   links: string[];
   issues: BrowserIssue[];
   skippedRequests: number;
+  skippedDetails?: BrowserSkippedRequest[];
+  metrics?: BrowserLoadMetrics;
   limited: boolean;
 }
 

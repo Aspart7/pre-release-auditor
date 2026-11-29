@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrowserIssueList } from "@/components/BrowserSiteAudit";
+import { BrowserCoverage, BrowserIssueList, BrowserMetrics } from "@/components/BrowserSiteAudit";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
 
@@ -11,7 +11,6 @@ const copy = {
     loading: "Открываем страницу в Chromium и собираем ошибки…",
     noIssues: "При этой загрузке доступной части страницы ошибок браузера не зафиксировано.",
     incomplete: "Часть запросов пропущена. Ошибки ниже относятся к этому ограниченному прогону.",
-    skipped: "Пропущено запросов",
     unavailable: "Браузерную проверку не удалось завершить.",
     busy: "Браузер занят. Повторите проверку через минуту.",
     scope: "Запускается для одной публичной страницы без параметров в адресе. Проверка ссылок показана отдельно.",
@@ -22,7 +21,6 @@ const copy = {
     loading: "Opening the page in Chromium and collecting errors…",
     noIssues: "No browser errors were recorded in the portion of the page that loaded.",
     incomplete: "Some requests were skipped. The results below reflect this limited run.",
-    skipped: "Requests skipped",
     unavailable: "The browser check did not complete.",
     busy: "The browser is busy. Check again in a minute.",
     scope: "Checks one public page without URL parameters. Link results are shown separately.",
@@ -64,8 +62,10 @@ export function PublicBrowserPreview({ url, lang }: { url: string | null; lang: 
           <>
             <p className="break-all font-mono text-xs text-[#D8D3C9]">{response.page.finalAddress}</p>
             {(response.page.limited || response.page.skippedRequests > 0) && (
-              <p className="text-xs text-[#FFB45B]">{t.incomplete} {t.skipped} {response.page.skippedRequests}.</p>
+              <p className="text-xs text-[#FFB45B]">{t.incomplete}</p>
             )}
+            <BrowserCoverage page={response.page} lang={lang} />
+            <BrowserMetrics metrics={response.page.metrics} lang={lang} />
             {response.page.issues.length
               ? <BrowserIssueList issues={response.page.issues} lang={lang} />
               : <p>{response.page.status ? t.noIssues : t.unavailable}</p>}

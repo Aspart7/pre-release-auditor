@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AuditorLang } from "@/lib/audit/i18n";
-import type { BrowserApiResponse, BrowserAuditError, BrowserIssue, BrowserIssueKind, BrowserPageResult, BrowserProof } from "@/lib/audit/browser-types";
+import type { BrowserApiResponse, BrowserAuditError, BrowserIssue, BrowserIssueKind, BrowserLoadMetrics, BrowserPageResult, BrowserProof, BrowserSkipReason } from "@/lib/audit/browser-types";
 
 const copy = {
   ru: {
@@ -27,7 +27,7 @@ const copy = {
     hint: "Открываем публичные страницы без входа. Внешние ресурсы, параметры ссылок и отправка форм пропускаются.",
     from: "Переход со страницы",
     direct: "Стартовая страница",
-    skipped: "Пропущено запросов",
+    review: "Требуют подтверждения",
     limited: "Сработал лимит загрузки. Часть ресурсов осталась за пределами проверки.",
     noFindings: "В этом прогоне сбои не зафиксированы.",
     noResponse: "Ответ страницы не получен",
@@ -61,7 +61,7 @@ const copy = {
     hint: "Checks public pages without a login. External resources, link parameters, and form submissions are skipped.",
     from: "Linked from",
     direct: "Starting page",
-    skipped: "Requests skipped",
+    review: "Need confirmation",
     limited: "The load limit was reached. Some resources were outside the check.",
     noFindings: "No failures were recorded in this run.",
     noResponse: "No page response received",
@@ -82,6 +82,9 @@ const issueCopy: Record<AuditorLang, Record<BrowserIssueKind, [string, string]>>
     resource_http: ["Файл или запрос вернул ошибку", "Проверьте путь и публикацию файла или ответ API по этому адресу."],
     resource_failed: ["Ресурс не загрузился", "Проверьте, откуда запрашивается ресурс и отвечает ли его сервер вовремя."],
     javascript: ["Ошибка JavaScript", "Откройте консоль на этой странице. Найдите указанную ошибку и проверьте скрипт и его зависимости."],
+    console: ["Сообщение об ошибке в консоли", "Сверьте сообщение с разработчиком страницы и проверьте указанный участок кода."],
+    csp: ["Сообщение политики загрузки (CSP)", "Сверьте указанную директиву и адрес ресурса с политикой страницы."],
+    mixed_content: ["Сообщение о смешанном содержимом", "Проверьте адрес HTTP-ресурса и укажите HTTPS, если ресурс поддерживает его."],
   },
   en: {
     navigation_http: ["Navigation returned an error", "Update the link or restore its destination. For a 5xx response, check that route’s server logs."],
@@ -89,6 +92,9 @@ const issueCopy: Record<AuditorLang, Record<BrowserIssueKind, [string, string]>>
     resource_http: ["A file or request returned an error", "Check the file path and deployment, or inspect the API response at this address."],
     resource_failed: ["A resource did not load", "Check where the resource is requested and whether its server responds in time."],
     javascript: ["JavaScript error", "Open this page’s console, find the error, and inspect the script and its dependencies."],
+    console: ["Console error message", "Review the message and the indicated script."],
+    csp: ["Content Security Policy event", "Review the indicated directive and resource against the page’s policy."],
+    mixed_content: ["Mixed content message", "Check the HTTP resource URL and use HTTPS where it is available."],
   },
 };
 
@@ -99,10 +105,86 @@ export function BrowserIssueList({ issues, lang }: { issues: BrowserIssue[]; lan
       <div key={index} className="space-y-1 rounded-lg border border-amber-300/30 p-2">
         <p className="font-bold text-[#FFB45B]">{title}{issue.status ? " · HTTP " + issue.status : ""}</p>
         <p className="break-all font-mono text-xs">{issue.address}{issue.detail ? " · " + issue.detail : ""}</p>
-        <p>{fix}</p>
+        <p>{issue.requiresConfirmation
+          ? lang === "ru"
+            ? "Требует подтверждения. Часть запросов была пропущена. Сначала проверьте, повторяется ли сообщение при обычной загрузке."
+            : "Needs confirmation. Some requests were skipped. Check whether the message repeats in a normal browser load."
+          : fix}</p>
       </div>
     );
   });
+}
+
+const skipLabels: Record<AuditorLang, Record<BrowserSkipReason, string>> = {
+  ru: {
+    outside_origin: "Другой домен или протокол",
+    credentials: "Учётные данные в адресе",
+    method: "Запрос вне режима чтения",
+    navigation_scope: "Переход вне области проверки",
+    request_type: "Тип запроса не входит в этот режим",
+    action_path: "Адрес действия исключён",
+    request_budget: "Лимит числа запросов",
+    byte_budget: "Лимит объёма загрузки",
+    deadline: "Лимит времени",
+    resource_size: "Лимит размера ответа",
+    redirect_scope: "Перенаправление вне области проверки",
+    download: "Скачивание файла",
+    websocket: "Соединение WebSocket",
+  },
+  en: {
+    outside_origin: "Different origin",
+    credentials: "Credentials in the URL",
+    method: "Outside read-only scope",
+    navigation_scope: "Navigation outside scope",
+    request_type: "Request type outside this mode",
+    action_path: "Action URL excluded",
+    request_budget: "Request count limit",
+    byte_budget: "Download size limit",
+    deadline: "Time limit",
+    resource_size: "Response size limit",
+    redirect_scope: "Redirect outside scope",
+    download: "File download",
+    websocket: "WebSocket connection",
+  },
+};
+
+export function BrowserCoverage({ page, lang }: { page: BrowserPageResult; lang: AuditorLang }) {
+  if (!page.skippedRequests) return null;
+  const details = page.skippedDetails ?? [];
+  const ru = lang === "ru";
+  return (
+    <details className="rounded-lg border border-[#F4F0E8]/20 p-3 text-xs text-[#D8D3C9]" data-testid="browser-skip-details">
+      <summary className="cursor-pointer font-semibold">
+        {ru ? "Пропущенные запросы" : "Skipped requests"} · {page.skippedRequests}
+      </summary>
+      {details.length < page.skippedRequests && (
+        <p className="mt-2">{ru ? "Показано" : "Shown"} {details.length} / {page.skippedRequests}</p>
+      )}
+      <ul className="mt-2 divide-y divide-white/10">
+        {details.map((item, index) => (
+          <li key={index} className="py-2">
+            <p className="font-semibold">{skipLabels[lang][item.reason]} · {item.method} · {item.type}</p>
+            {item.address && <p className="break-all font-mono">{item.address}</p>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function BrowserMetrics({ metrics, lang }: { metrics?: BrowserLoadMetrics; lang: AuditorLang }) {
+  if (!metrics) return null;
+  const ru = lang === "ru";
+  const units = ru ? " мс" : " ms";
+  return (
+    <div className="rounded-lg border border-[#F4F0E8]/20 p-3 text-xs text-[#D8D3C9]" data-testid="browser-metrics">
+      <p className="font-semibold">{ru ? "Метрики этого прогона" : "Metrics from this run"}</p>
+      <p className="mt-1">
+        LCP {metrics.lcpMs === null ? "—" : metrics.lcpMs + units} · CLS {metrics.cls ?? "—"} · {ru ? "Долгие задачи" : "Long tasks"} {metrics.longTasks ?? "—"}
+      </p>
+      <p className="mt-1 text-[#B5B1A7]">{ru ? "Окно наблюдения" : "Observation window"} {metrics.sampleMs}{units}</p>
+    </div>
+  );
 }
 
 type Entry = { path: string; from: string | null };
@@ -197,6 +279,8 @@ export function BrowserSiteAudit({ lang, initialUrl }: { lang: AuditorLang; init
   }
 
   const inputId = "browser-site-url";
+  const observed = rows.flatMap((row) => row.issues);
+  const reviewCount = observed.filter((issue) => issue.requiresConfirmation).length;
   const action = "min-h-11 rounded-xl bg-[#FFB45B] px-4 py-2 text-sm font-bold text-[#101625] disabled:opacity-50";
   return (
     <details className="rounded-2xl border border-[#F4F0E8]/20 bg-[#0D1321] p-5" data-testid="browser-audit">
@@ -230,14 +314,18 @@ export function BrowserSiteAudit({ lang, initialUrl }: { lang: AuditorLang; init
         {rows.length > 0 && (
           <section className="space-y-3 border-t border-[#F4F0E8]/15 pt-4" data-testid="browser-audit-results">
             <h3 className="text-lg font-bold">{t.results}</h3>
-            <p role="status" className="text-sm text-[#D8D3C9]">{t.scanned} {rows.length} · {t.queued} {queued} · {t.found} {rows.reduce((sum, row) => sum + row.issues.length, 0)}</p>
+            <p role="status" className="text-sm text-[#D8D3C9]">
+              {t.scanned} {rows.length} · {t.queued} {queued} · {t.found} {observed.length - reviewCount}
+              {reviewCount > 0 ? " · " + t.review + " " + reviewCount : ""}
+            </p>
             {!busy && <p className="text-sm">{queued ? t.more : !overflow && t.done}</p>}
             {overflow && <p className="text-xs text-[#B5B1A7]">{t.limited}</p>}
             {rows.map((row) => (
               <article key={row.path} className="space-y-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] p-3">
                 <p className="break-all font-semibold">{row.finalAddress}</p>
                 <p className="break-all text-xs text-[#B5B1A7]">{row.from ? t.from + " " + row.from : t.direct} · {row.status ? "HTTP " + row.status : t.noResponse}</p>
-                {!!row.skippedRequests && <p className="text-xs text-[#B5B1A7]">{t.skipped} {row.skippedRequests}</p>}
+                <BrowserCoverage page={row} lang={lang} />
+                <BrowserMetrics metrics={row.metrics} lang={lang} />
                 {row.limited && <p className="text-xs text-[#B5B1A7]">{t.limited}</p>}
                 {!row.issues.length && <p className="text-xs text-[#B5B1A7]">{t.noFindings}</p>}
                 <BrowserIssueList issues={row.issues} lang={lang} />

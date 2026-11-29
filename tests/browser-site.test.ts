@@ -49,7 +49,7 @@ it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
   async () => {
     const origin = new URL("https://example.com/");
     const fixture = '<a href="/linked-page">Next</a><script src="/missing.js"></script>' +
-      '<iframe src="/extra-page"></iframe><script>fetch("/private-data").catch(()=>{});' +
+      '<iframe src="/extra-page"></iframe><script>fetch("/private-data?session=hidden").catch(()=>{});console.error("Fixture console error");' +
       'throw new Error("Public page fixture error");</script>';
     const transport = vi.fn(async (url: URL) => ({
       status: url.pathname === "/" ? 200 : 404,
@@ -62,9 +62,28 @@ it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
     expect(result.links).toEqual([]);
     expect(result.status).toBe(200);
     expect(result.skippedRequests).toBeGreaterThanOrEqual(2);
-    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "javascript", detail: expect.stringContaining("Public page fixture error") }));
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "javascript", requiresConfirmation: true, detail: expect.stringContaining("Public page fixture error") }));
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "console", requiresConfirmation: true, detail: expect.stringContaining("Fixture console error") }));
+    expect(result.skippedDetails).toContainEqual({ reason: "request_type", address: "https://example.com/private-data", method: "GET", type: "fetch" });
+    expect(result.metrics?.sampleMs).toBeGreaterThan(0);
     expect(result.issues).toContainEqual(expect.objectContaining({ kind: "resource_http", address: "https://example.com/missing.js", status: 404 }));
     expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual(["/", "/missing.js"]);
+  },
+  30_000,
+);
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "observes a browser-enforced CSP event without issuing the blocked request",
+  async () => {
+    const origin = new URL("https://example.com/");
+    const transport = vi.fn(async (_url: URL) => ({
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "img-src 'none'" },
+      body: Buffer.from('<img src="/blocked.png" alt="Blocked image">'),
+    }));
+    const result = await auditPublicBrowserPage(origin, "/", transport);
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "csp", address: "https://example.com/blocked.png", detail: "img-src · enforce" }));
+    expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual(["/"]);
   },
   30_000,
 );
