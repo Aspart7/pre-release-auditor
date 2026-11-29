@@ -431,10 +431,10 @@ export function AuditorApp({
                         onClick={() => setPinExpanded((v) => !v)}
                         aria-expanded={pinExpanded}
                         style={{
-                          left: `${pinBox.leftPct + 6}%`,
+                          left: `${pinBox.leftPct}%`,
                           top: `${pinBox.topPct}%`,
                         }}
-                        className="auditor-ui-transition absolute z-20 inline-flex min-h-[34px] -translate-x-4 -translate-y-[115%] items-center gap-1.5 rounded-full border border-[#FFB45B]/80 bg-[#0D1321]/95 px-3 py-1 text-xs font-bold text-[#F4F0E8] shadow-xl hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FFB45B]"
+                        className="auditor-ui-transition absolute z-20 inline-flex min-h-[34px] translate-x-2 -translate-y-[115%] items-center gap-1.5 rounded-full border border-[#FFB45B]/80 bg-[#0D1321]/95 px-3 py-1 text-xs font-bold text-[#F4F0E8] shadow-xl hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FFB45B]"
                       >
                         <span
                           className={`inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[11px] font-extrabold ${
@@ -448,7 +448,7 @@ export function AuditorApp({
                         <span>Заявка отправлена</span>
                       </button>
 
-                      {/* Leader Line -> Result Card */}
+                      {/* Leader Line -> Result Card on Bottom-Left (Keeps Form 100% Clear) */}
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 100 100"
@@ -456,22 +456,22 @@ export function AuditorApp({
                         className="pointer-events-none absolute inset-0 z-10 h-full w-full"
                       >
                         <path
-                          d={`M ${pinBox.leftPct + 6} ${pinBox.topPct} L ${pinBox.leftPct + 6} 64 L 60 64`}
+                          d={`M ${pinBox.leftPct} ${pinBox.topPct + 3} L 44 ${pinBox.topPct + 3} L 44 68 L 36 68`}
                           fill="none"
                           stroke={isFixed ? "#34D399" : "#FFB45B"}
                           strokeWidth="0.45"
                           strokeDasharray="1.8 1.2"
                         />
                         <circle
-                          cx="60"
-                          cy="64"
+                          cx="36"
+                          cy="68"
                           r="0.9"
                           fill={isFixed ? "#34D399" : "#FFB45B"}
                         />
                       </svg>
 
                       {/* Floating Card: Ожидали 1 заявку · Сохранено 0 / 1 */}
-                      <div className="absolute bottom-4 right-4 z-20 w-[44%] min-w-[320px] rounded-xl border border-[#FFB45B]/55 bg-[#0D1321]/95 p-4 text-[#F4F0E8] shadow-2xl backdrop-blur-md">
+                      <div className="absolute bottom-4 left-4 z-20 w-[44%] min-w-[320px] rounded-xl border border-[#FFB45B]/55 bg-[#0D1321]/95 p-4 text-[#F4F0E8] shadow-2xl backdrop-blur-md">
                         <div className="flex items-center justify-between gap-2">
                           <StatusBadge status={logicCheck.status} />
                           <span className="font-mono text-[10.5px] text-[#8E8B82]">
