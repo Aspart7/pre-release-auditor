@@ -90,6 +90,8 @@ export type AuditReasonCode =
   | "logic_silent_loss"
   | "logic_duplicates"
   | "logic_ok"
+  | "live_check_missing"
+  | "live_check_duplicate"
   | "report_corrupt";
 
 export type LiveSyncErrorCode =

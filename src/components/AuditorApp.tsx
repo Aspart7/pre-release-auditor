@@ -31,9 +31,11 @@ import {
   type AuditorLang,
 } from "@/lib/audit/i18n";
 import {
+  classifyLiveAbort,
   deriveLiveSyncBannerState,
-  resolveDisplayedChecks,
+  resolveReconciledChecks,
   shouldAcceptLiveResponse,
+  type AbortReasonKind,
   type LiveSyncSnapshot,
 } from "@/lib/audit/live-sync";
 import { validateLiveApiResponse } from "@/lib/audit/schema";
@@ -137,7 +139,9 @@ export function AuditorApp({
 
   const seqCounterRef = useRef(0);
   const latestSeqByVersionRef = useRef<Record<StandVersion, number>>({ original: 0, fixed: 0 });
-  const abortByVersionRef = useRef<Record<StandVersion, AbortController | null>>({
+  const activeRequestByVersionRef = useRef<
+    Record<StandVersion, { seq: number; cancel: (reason: "switched" | "superseded") => void } | null>
+  >({
     original: null,
     fixed: null,
   });
@@ -185,18 +189,19 @@ export function AuditorApp({
   const currentLive = liveState[version];
   const baseReport = version === "fixed" ? fixedReport : originalReport;
 
-  const rawActiveChecks = resolveDisplayedChecks({
+  const reconciled = resolveReconciledChecks({
     baseChecks: baseReport.checks,
     liveState: currentLive,
     activeVersion: version,
   });
 
-  const activeChecks = rawActiveChecks.map((item) => localizeCheckForDisplay(item, lang));
+  const activeChecks = reconciled.checks.map((item) => localizeCheckForDisplay(item, lang));
   const summary = summarizeChecks(activeChecks);
   const bannerState = deriveLiveSyncBannerState({
     liveState: currentLive,
     activeVersion: version,
     displayedChecks: activeChecks,
+    reconciled,
   });
 
   const logicCheck = activeChecks.find((c) => c.category === "logic") ?? activeChecks[0];
@@ -208,12 +213,21 @@ export function AuditorApp({
   const selectedParam = paramChecks.find((c) => c.id === selectedParamId) ?? paramChecks[0];
 
   const syncLiveChecks = useCallback(async (targetVersion: StandVersion) => {
-    abortByVersionRef.current[targetVersion]?.abort();
+    activeRequestByVersionRef.current[targetVersion]?.cancel("superseded");
     const seq = ++seqCounterRef.current;
     latestSeqByVersionRef.current[targetVersion] = seq;
 
     const controller = new AbortController();
-    abortByVersionRef.current[targetVersion] = controller;
+    let localAbortReason: AbortReasonKind = null;
+    activeRequestByVersionRef.current[targetVersion] = {
+      seq,
+      cancel: (reason) => {
+        if (localAbortReason === null) {
+          localAbortReason = reason;
+        }
+        controller.abort();
+      },
+    };
 
     setLiveState((prev) => ({
       ...prev,
@@ -226,13 +240,21 @@ export function AuditorApp({
       },
     }));
 
-    const timer = window.setTimeout(() => controller.abort(), 7000);
+    const timer = window.setTimeout(() => {
+      if (localAbortReason === null) {
+        localAbortReason = "timeout";
+      }
+      controller.abort();
+    }, 7000);
+
     try {
       const res = await fetch(`/api/audit/live?version=${targetVersion}`, {
         cache: "no-store",
         signal: controller.signal,
       });
-      if (latestSeqByVersionRef.current[targetVersion] !== seq) return;
+      if (latestSeqByVersionRef.current[targetVersion] !== seq || localAbortReason !== null) {
+        return;
+      }
 
       if (!res.ok) {
         setLiveState((prev) => ({
@@ -249,7 +271,9 @@ export function AuditorApp({
       }
 
       const rawJson: unknown = await res.json();
-      if (latestSeqByVersionRef.current[targetVersion] !== seq) return;
+      if (latestSeqByVersionRef.current[targetVersion] !== seq || localAbortReason !== null) {
+        return;
+      }
 
       const validated = validateLiveApiResponse(rawJson);
       if (!validated.ok) {
@@ -300,8 +324,23 @@ export function AuditorApp({
         },
       }));
     } catch (err) {
-      if (latestSeqByVersionRef.current[targetVersion] !== seq) return;
-      const isTimeout = err instanceof Error && err.name === "AbortError";
+      const kind = classifyLiveAbort(localAbortReason, err);
+      // Cancelled by version toggle or superseded by a newer request: NEVER report as timeout or error
+      if (kind === "cancelled" || latestSeqByVersionRef.current[targetVersion] !== seq) {
+        if (localAbortReason === "switched" && latestSeqByVersionRef.current[targetVersion] === seq) {
+          setLiveState((prev) =>
+            prev[targetVersion].status === "loading"
+              ? {
+                  ...prev,
+                  [targetVersion]: { status: "idle", version: targetVersion, checks: null },
+                }
+              : prev
+          );
+        }
+        return;
+      }
+
+      const isTimeout = kind === "timeout";
       setLiveState((prev) => ({
         ...prev,
         [targetVersion]: {
@@ -319,11 +358,18 @@ export function AuditorApp({
       }));
     } finally {
       window.clearTimeout(timer);
+      if (activeRequestByVersionRef.current[targetVersion]?.seq === seq) {
+        activeRequestByVersionRef.current[targetVersion] = null;
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (reportStarted && currentLive.status === "idle") {
+    if (
+      reportStarted &&
+      currentLive.status === "idle" &&
+      !activeRequestByVersionRef.current[version]
+    ) {
       void syncLiveChecks(version);
     }
   }, [reportStarted, version, currentLive.status, syncLiveChecks]);
@@ -337,13 +383,25 @@ export function AuditorApp({
   };
 
   const handleToggleVersion = () => {
-    const next: StandVersion = version === "original" ? "fixed" : "original";
-    // Abort any stale in-flight request for the outgoing version so rapid switches stay clean
-    abortByVersionRef.current[version]?.abort();
+    const outgoingVersion = version;
+    const next: StandVersion = outgoingVersion === "original" ? "fixed" : "original";
+    // Cancel any in-flight request for outgoing version without flagging it as a timeout
+    if (activeRequestByVersionRef.current[outgoingVersion]) {
+      activeRequestByVersionRef.current[outgoingVersion]?.cancel("switched");
+      activeRequestByVersionRef.current[outgoingVersion] = null;
+      setLiveState((prev) =>
+        prev[outgoingVersion].status === "loading"
+          ? {
+              ...prev,
+              [outgoingVersion]: { status: "idle", version: outgoingVersion, checks: null },
+            }
+          : prev
+      );
+    }
     setVersion(next);
     setPinExpanded(true);
     syncUrl({ lang, demo: reportStarted, tab: activeTab, version: next });
-    if (liveState[next].status === "idle" || liveState[next].status === "error") {
+    if (liveState[next].status !== "live") {
       void syncLiveChecks(next);
     }
   };
@@ -581,9 +639,13 @@ export function AuditorApp({
                         data-testid="live-audit-partial-badge"
                         className="rounded-full border border-rose-400/45 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-rose-200"
                       >
-                        {isEn
-                          ? `Response received · ${bannerState.inconclusiveCount} check(s) did not complete`
-                          : `Ответ получен · Не завершились проверки (${bannerState.inconclusiveCount})`}
+                        {bannerState.inconclusiveCount > 0
+                          ? isEn
+                            ? `Response received · ${bannerState.inconclusiveCount} check(s) did not complete`
+                            : `Ответ получен · Не завершились проверки (${bannerState.inconclusiveCount})`
+                          : isEn
+                            ? `Response received · Unexpected check IDs (${bannerState.unexpectedIds.length}) excluded`
+                            : `Ответ получен · Лишние ID проверок исключены (${bannerState.unexpectedIds.length})`}
                       </span>
                     )}
 
@@ -593,8 +655,8 @@ export function AuditorApp({
                         className="rounded-full border border-sky-400/35 bg-sky-400/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-sky-300"
                       >
                         {isEn
-                          ? "Showing recorded data · Checking live stand..."
-                          : "Показана запись · Выполняется live-запрос..."}
+                          ? `Recorded run (${formatUtcShort(baseReport.generatedAt)}) · Checking live stand...`
+                          : `Запись теста (${formatUtcShort(baseReport.generatedAt)}) · Выполняется live-запрос...`}
                       </span>
                     )}
 
@@ -604,8 +666,8 @@ export function AuditorApp({
                         className="rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-rose-300"
                       >
                         {isEn
-                          ? "Live check failed · Showing recorded data"
-                          : "Живой запрос не удался · Показана запись"}
+                          ? `Live check failed · Recorded run (${formatUtcShort(baseReport.generatedAt)})`
+                          : `Живой запрос не удался · Запись теста (${formatUtcShort(baseReport.generatedAt)})`}
                       </span>
                     )}
 
@@ -614,7 +676,9 @@ export function AuditorApp({
                         data-testid="live-audit-idle-badge"
                         className="rounded-full border border-[#F4F0E8]/20 bg-[#0D1321] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#B5B1A7]"
                       >
-                        {isEn ? "Showing recorded data" : "Показана сохранённая запись"}
+                        {isEn
+                          ? `Recorded run (${formatUtcShort(baseReport.generatedAt)})`
+                          : `Запись теста (${formatUtcShort(baseReport.generatedAt)})`}
                       </span>
                     )}
 

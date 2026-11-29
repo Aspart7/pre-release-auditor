@@ -439,6 +439,27 @@ function buildEnByReasonCode(
           "Isolated storage verified: 1 request saved",
         ],
       };
+    case "live_check_missing": {
+      const checkId = pStr(p, "checkId", "unknown");
+      return {
+        title: pStr(p, "fallbackTitleEn", `Live check result (${checkId})`),
+        expected: pStr(p, "expectedEn", "Completed live verification result for this check"),
+        actual: `Check did not complete: live response omitted result for “${checkId}”`,
+        impact: "Missing check results in a live response cannot be treated as passed or complete.",
+        fix: "Ensure /api/audit/live returns every expected check ID and retry.",
+      };
+    }
+    case "live_check_duplicate": {
+      const checkId = pStr(p, "checkId", "unknown");
+      const count = pStr(p, "count", "2");
+      return {
+        title: pStr(p, "fallbackTitleEn", `Live check result (${checkId})`),
+        expected: pStr(p, "expectedEn", "Single authoritative live result for this check ID"),
+        actual: `Check did not complete: live response returned duplicate entries for “${checkId}” (${count})`,
+        impact: "Duplicate check entries make the live audit result ambiguous.",
+        fix: "Return each expected check ID once in /api/audit/live and retry.",
+      };
+    }
     case "report_corrupt":
       return {
         title: "Loading and validating stored audit report",

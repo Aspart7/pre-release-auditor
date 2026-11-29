@@ -12,9 +12,13 @@ import { checkLiveHttpParameters, evaluateHttpParameters } from "../src/lib/audi
 import { evaluateLeadLogicCheck } from "../src/lib/audit/check-logic";
 import { formatLiveSyncError, localizeCheckForDisplay } from "../src/lib/audit/i18n";
 import {
+  classifyLiveAbort,
   deriveLiveSyncBannerState,
+  EXPECTED_REPORT_CHECK_IDS,
   normalizeRecordedChecks,
+  reconcileLiveChecks,
   resolveDisplayedChecks,
+  resolveReconciledChecks,
   shouldAcceptLiveResponse,
 } from "../src/lib/audit/live-sync";
 import { loadRecordedReport } from "../src/lib/audit/load-reports";
@@ -492,7 +496,127 @@ describe("Pre-release Auditor Core & Credibility Checks", () => {
       displayedChecks: shown,
     });
     expect(banner.kind).toBe("live_partial");
-    expect(banner.inconclusiveCount).toBe(1);
-    expect(summarizeChecks(shown).inconclusive).toBe(1);
+    expect(banner.inconclusiveCount).toBe(4);
+    expect(summarizeChecks(shown).total).toBe(6);
+    expect(summarizeChecks(shown).inconclusive).toBe(4);
+  });
+
+  it("enforces expected check IDs: blocks false '2 / 2' on partial HTTP 200, flags duplicates & unexpected IDs, and distinguishes abort from timeout", () => {
+    const fixedReport = loadRecordedReport("fixed", ROOT);
+    expect(fixedReport.ok).toBe(true);
+    if (!fixedReport.ok) return;
+
+    // 1. Partial HTTP 200 returning only 1 passing header check (param-nosniff)
+    const oneHeaderOnly = [
+      {
+        id: "param-nosniff",
+        category: "params" as const,
+        title: "X-Content-Type-Options",
+        status: "passed" as const,
+        reasonCode: "nosniff_ok" as const,
+        dataSource: "live_stand_request" as const,
+        checkedAt: "2026-11-29T18:00:00Z",
+        expected: "nosniff",
+        actual: "X-Content-Type-Options: nosniff",
+        impact: "none",
+        suggestedFix: "none",
+        evidence: { route: "/stand/fixed" },
+      },
+    ];
+    const partialLive = {
+      status: "live" as const,
+      version: "fixed" as const,
+      checkedAt: "2026-11-29T18:00:00Z",
+      checks: oneHeaderOnly,
+    };
+    const reconciledPartial = resolveReconciledChecks({
+      baseChecks: fixedReport.report.checks,
+      liveState: partialLive,
+      activeVersion: "fixed",
+    });
+    const partialSummary = summarizeChecks(reconciledPartial.checks);
+    const partialBanner = deriveLiveSyncBannerState({
+      liveState: partialLive,
+      activeVersion: "fixed",
+      displayedChecks: reconciledPartial.checks,
+      reconciled: reconciledPartial,
+    });
+    expect(partialSummary.total).toBe(EXPECTED_REPORT_CHECK_IDS.length);
+    expect(partialSummary.passed).toBe(2); // logic (from fixed baseline) + param-nosniff
+    expect(partialSummary.inconclusive).toBe(4);
+    expect(reconciledPartial.completeSet).toBe(false);
+    expect(reconciledPartial.missingIds).toEqual([
+      "sec-api-contract",
+      "sec-lockfile-minimist",
+      "param-cookie-flags",
+      "param-csp",
+    ]);
+    expect(partialBanner.kind).toBe("live_partial");
+    for (const item of reconciledPartial.checks) {
+      if (item.status === "inconclusive") {
+        const enItem = localizeCheckForDisplay(item, "en");
+        expect(enItem.actual).not.toMatch(/[А-Яа-яЁё]/);
+      }
+    }
+
+    // 2. Duplicate IDs + unexpected/extraneous IDs cannot shrink denominator or look complete
+    const nonLogicFromBase = fixedReport.report.checks.filter((c) => c.category !== "logic");
+    const dupAndExtra = [
+      ...nonLogicFromBase,
+      nonLogicFromBase.find((c) => c.id === "param-nosniff")!,
+      {
+        ...nonLogicFromBase[0]!,
+        id: "unexpected-custom-check",
+      },
+    ];
+    const reconciledDup = reconcileLiveChecks({
+      baseChecks: fixedReport.report.checks,
+      liveChecks: dupAndExtra,
+      activeVersion: "fixed",
+      liveCheckedAt: "2026-11-29T18:00:00Z",
+    });
+    const dupBanner = deriveLiveSyncBannerState({
+      liveState: { status: "live", version: "fixed", checks: dupAndExtra },
+      activeVersion: "fixed",
+      displayedChecks: reconciledDup.checks,
+      reconciled: reconciledDup,
+    });
+    expect(reconciledDup.checks).toHaveLength(6);
+    expect(reconciledDup.duplicateIds).toEqual(["param-nosniff"]);
+    expect(reconciledDup.unexpectedIds).toEqual(["unexpected-custom-check"]);
+    expect(reconciledDup.completeSet).toBe(false);
+    expect(dupBanner.kind).toBe("live_partial");
+    expect(dupBanner.inconclusiveCount).toBe(1);
+
+    // 3. Full canonical live response -> live_complete and 6 / 6
+    const reconciledFull = reconcileLiveChecks({
+      baseChecks: fixedReport.report.checks,
+      liveChecks: nonLogicFromBase,
+      activeVersion: "fixed",
+      liveCheckedAt: "2026-11-29T18:00:00Z",
+    });
+    const fullBanner = deriveLiveSyncBannerState({
+      liveState: { status: "live", version: "fixed", checks: nonLogicFromBase },
+      activeVersion: "fixed",
+      displayedChecks: reconciledFull.checks,
+      reconciled: reconciledFull,
+    });
+    expect(reconciledFull.completeSet).toBe(true);
+    expect(fullBanner.kind).toBe("live_complete");
+    expect(summarizeChecks(reconciledFull.checks)).toEqual({
+      total: 6,
+      passed: 6,
+      confirmed_issue: 0,
+      needs_review: 0,
+      inconclusive: 0,
+    });
+
+    // 4. Switching/superseded abort is NEVER treated as timeout
+    const abortErr = Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+    expect(classifyLiveAbort("switched", abortErr)).toBe("cancelled");
+    expect(classifyLiveAbort("superseded", abortErr)).toBe("cancelled");
+    expect(classifyLiveAbort("timeout", abortErr)).toBe("timeout");
+    expect(classifyLiveAbort(null, abortErr)).toBe("timeout");
+    expect(classifyLiveAbort(null, new Error("ECONNRESET"))).toBe("network");
   });
 });
