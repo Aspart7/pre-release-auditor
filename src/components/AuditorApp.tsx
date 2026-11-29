@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PublicUrlAudit } from "@/components/PublicUrlAudit";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -526,6 +527,8 @@ export function AuditorApp({
           </div>
         )}
 
+        {!reportStarted && <PublicUrlAudit lang={lang} />}
+
         {!reportStarted ? (
           /* Initial Focused Entry: 2 Concise Sentences + See the Failure / See the Fix */
           <section className="rounded-3xl border border-[#F4F0E8]/14 bg-[#151D30] p-6 shadow-2xl sm:p-10">
@@ -539,9 +542,9 @@ export function AuditorApp({
                 </span>
               </span>
 
-              <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F0E8] sm:text-5xl">
-                {isEn ? "Pre-Release Site Auditor" : "Проверка сайта перед релизом"}
-              </h1>
+              <h2 className="font-display text-2xl font-bold tracking-tight text-[#F4F0E8] sm:text-3xl">
+                {isEn ? "Try the Kaspian Flow demo" : "Попробуйте демо Kaspian Flow"}
+              </h2>
 
               <p className="text-base leading-relaxed text-[#E3DFD6] sm:text-lg">
                 {isEn
@@ -552,9 +555,9 @@ export function AuditorApp({
               <div className="grid gap-3 pt-1 sm:grid-cols-3">
                 <div className="rounded-2xl border border-[#FFB45B]/35 bg-[#0D1321] p-4">
                   <MousePointerClick className="h-5 w-5 text-[#FFB45B]" />
-                  <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
+                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
                     {isEn ? "1. Form" : "1. Форма"}
-                  </h2>
+                  </h3>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
                     {isEn
                       ? "Compares the green submit banner against what server storage actually saved (0 vs 1)."
@@ -563,9 +566,9 @@ export function AuditorApp({
                 </div>
                 <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
                   <Code2 className="h-5 w-5 text-[#FFB45B]" />
-                  <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
+                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
                     {isEn ? "2. Security risks" : "2. Риски безопасности"}
-                  </h2>
+                  </h3>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
                     {isEn
                       ? "Checks public API payloads for hidden internal fields and flags a vulnerable lockfile package."
@@ -574,9 +577,9 @@ export function AuditorApp({
                 </div>
                 <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
                   <Lock className="h-5 w-5 text-[#FFB45B]" />
-                  <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
+                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
                     {isEn ? "3. Protection settings" : "3. Настройки защиты"}
-                  </h2>
+                  </h3>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
                     {isEn
                       ? "Verifies live HTTP headers on the stand: cookie flags, strict CSP directives, and nosniff."
