@@ -19,7 +19,7 @@ function takeSlot(visitor: string, hostname: string): boolean {
 
   const visitorKey = `visitor:${visitor}`;
   const siteKey = `site:${hostname}`;
-  if ((counts.get(visitorKey)?.count ?? 0) >= 8 || (counts.get(siteKey)?.count ?? 0) >= 8) return false;
+  if ((counts.get(visitorKey)?.count ?? 0) >= 8 || (counts.get(siteKey)?.count ?? 0) >= 4) return false;
   for (const key of [visitorKey, siteKey]) {
     const bucket = counts.get(key) ?? { count: 0, expiresAt: now + WINDOW_MS };
     bucket.count++;
