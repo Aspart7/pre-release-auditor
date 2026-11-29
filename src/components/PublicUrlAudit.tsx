@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Globe, LoaderCircle } from "lucide-react";
+import { BrowserSiteAudit } from "@/components/BrowserSiteAudit";
 import { PublicUrlFindings } from "@/components/PublicUrlFindings";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicAuditErrorCode, PublicAuditResponse, PublicPageReport } from "@/lib/audit/public-page-types";
@@ -169,6 +170,9 @@ export function PublicUrlAudit({ lang }: { lang: AuditorLang }) {
           <p id="public-page-hint" className="text-sm text-[#B5B1A7]">{t.hint}</p>
           {error && <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-200">{t.errors[error]}</p>}
         </form>
+      </div>
+      <div className="mt-6">
+        <BrowserSiteAudit lang={lang} initialUrl={url} />
       </div>
       {report && (
         <div className="mt-8 space-y-5 border-t border-[#F4F0E8]/14 pt-6" data-testid="public-url-report">

@@ -1,0 +1,45 @@
+import { describe, expect, it, vi } from "vitest";
+import { auditBrowserPages } from "../src/lib/audit/browser-runner";
+import { browserNavigationPath, createBrowserProof } from "../src/lib/audit/browser-scope";
+
+describe("browser audit scope", () => {
+  it("follows public paths on the verified origin and excludes actions, parameters and downloads", () => {
+    const base = new URL("https://example.com/docs");
+    expect(browserNavigationPath("guide#step", base)).toBe("/guide");
+    for (const candidate of ["https://example.org/", "//example.org/", "/action?item=1", "/logout", "/archive.zip", "mailto:a@example.com"]) {
+      expect(browserNavigationPath(candidate, base)).toBeNull();
+    }
+  });
+
+  it("puts a hash, rather than the private challenge, in the verification file", () => {
+    const proof = createBrowserProof();
+    expect(proof).not.toBeNull();
+    expect(proof?.path).toMatch(/^\/\.well-known\/pre-release-auditor-[a-f0-9]{64}\.txt$/);
+    expect(proof?.content).not.toContain(proof?.token);
+    expect(createBrowserProof(proof?.token)).toEqual(proof);
+    expect(createBrowserProof("invalid")).toBeNull();
+  });
+});
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "renders an actual Chromium page, discovers client-rendered links and reports browser and network failures",
+  async () => {
+    const origin = new URL("https://example.com/");
+    const fixture = '<html><body><script src="/missing.js"></script><img src="https://example.org/outside.png">' +
+      '<script>const a=document.createElement("a");a.href="/broken";a.textContent="Next";document.body.append(a);' +
+      'fetch("/submit",{method:"POST"}).catch(()=>{});throw new Error("Fixture browser error");</script></body></html>';
+    const transport = vi.fn(async (url: URL) => ({
+      status: url.pathname === "/" ? 200 : 404,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: Buffer.from(url.pathname === "/" ? fixture : "Missing"),
+    }));
+    const result = await auditBrowserPages(origin, ["/", "/broken"], transport);
+    expect(result[0]?.links).toContain("/broken");
+    expect(result[0]?.issues).toContainEqual(expect.objectContaining({ kind: "javascript", detail: expect.stringContaining("Fixture browser error") }));
+    expect(result[0]?.issues).toContainEqual(expect.objectContaining({ kind: "resource_http", address: "https://example.com/missing.js", status: 404 }));
+    expect(result[1]?.issues).toContainEqual({ kind: "navigation_http", address: "https://example.com/broken", status: 404 });
+    expect(transport.mock.calls.map(([url]) => url.href)).not.toContain("https://example.org/outside.png");
+    expect(transport.mock.calls.map(([url]) => url.pathname)).not.toContain("/submit");
+  },
+  30_000,
+);

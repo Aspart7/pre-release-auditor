@@ -81,15 +81,15 @@ export function parsePublicTarget(input: string, base?: URL): URL {
   return url;
 }
 
-type Address = { address: string; family: number };
+export type PublicAddress = { address: string; family: number };
 type Snapshot = {
   status: number;
   headers: IncomingHttpHeaders;
   markup?: { text: string; complete: boolean };
 };
 type Dependencies = {
-  resolve: (hostname: string) => Promise<Address[]>;
-  request: (url: URL, endpoint: Address, signal: AbortSignal, method: "GET" | "HEAD") => Promise<Snapshot>;
+  resolve: (hostname: string) => Promise<PublicAddress[]>;
+  request: (url: URL, endpoint: PublicAddress, signal: AbortSignal, method: "GET" | "HEAD") => Promise<Snapshot>;
 };
 
 function withinDeadline<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -105,7 +105,7 @@ async function resolveEndpoint(url: URL, resolve: Dependencies["resolve"], signa
   const host = hostnameOf(url);
   const family = isIP(host);
   if (family) return { address: host, family };
-  let addresses: Address[];
+  let addresses: PublicAddress[];
   try {
     addresses = await withinDeadline(resolve(host), signal);
   } catch (error) {
@@ -120,28 +120,31 @@ async function resolveEndpoint(url: URL, resolve: Dependencies["resolve"], signa
   return address;
 }
 
-function requestSnapshot(url: URL, endpoint: Address, signal: AbortSignal, method: "GET" | "HEAD"): Promise<Snapshot> {
-  const secure = url.protocol === "https:";
-  const request = secure ? requestHttps : requestHttp;
-  const host = hostnameOf(url);
+export function resolvePublicAddress(url: URL, signal: AbortSignal): Promise<PublicAddress> {
+  return resolveEndpoint(url, defaults.resolve, signal);
+}
 
+export function pinnedRequestOptions(url: URL, endpoint: PublicAddress, signal: AbortSignal, method: "GET" | "HEAD") {
+  const host = hostnameOf(url);
+  return {
+    hostname: endpoint.address, family: endpoint.family, path: url.pathname + url.search, method,
+    agent: false as const, signal, maxHeaderSize: 24 * 1024,
+    ...(url.protocol === "https:" ? { servername: isIP(host) ? "" : host, rejectUnauthorized: true } : {}),
+  };
+}
+
+function requestSnapshot(url: URL, endpoint: PublicAddress, signal: AbortSignal, method: "GET" | "HEAD"): Promise<Snapshot> {
+  const request = url.protocol === "https:" ? requestHttps : requestHttp;
   return new Promise((resolve, reject) => {
     // Connect only to the address we just validated. Keep the requested host for routing and TLS verification.
     const outgoing = request({
-      hostname: endpoint.address,
-      family: endpoint.family,
-      path: url.pathname + url.search,
-      method,
-      agent: false,
-      signal,
-      maxHeaderSize: 24 * 1024,
+      ...pinnedRequestOptions(url, endpoint, signal, method),
       headers: {
         Host: url.host,
         Accept: method === "HEAD" ? "*/*" : "text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5",
         "Accept-Encoding": "identity",
         "User-Agent": "PreReleaseSiteAuditor/1.0",
       },
-      ...(secure ? { servername: isIP(host) ? "" : host, rejectUnauthorized: true } : {}),
     }, (response) => {
       const { statusCode: status, headers } = response;
       if (status === undefined) {
