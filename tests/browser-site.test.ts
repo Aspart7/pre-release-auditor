@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { auditBrowserPages } from "../src/lib/audit/browser-runner";
+import { auditBrowserPages, auditPublicBrowserPage } from "../src/lib/audit/browser-runner";
 import { browserNavigationPath, createBrowserProof } from "../src/lib/audit/browser-scope";
 
 describe("browser audit scope", () => {
@@ -40,6 +40,31 @@ it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
     expect(result[1]?.issues).toContainEqual({ kind: "navigation_http", address: "https://example.com/broken", status: 404 });
     expect(transport.mock.calls.map(([url]) => url.href)).not.toContain("https://example.org/outside.png");
     expect(transport.mock.calls.map(([url]) => url.pathname)).not.toContain("/submit");
+  },
+  30_000,
+);
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "observes one public page without discovering further pages or contacting application endpoints",
+  async () => {
+    const origin = new URL("https://example.com/");
+    const fixture = '<a href="/linked-page">Next</a><script src="/missing.js"></script>' +
+      '<iframe src="/extra-page"></iframe><script>fetch("/private-data").catch(()=>{});' +
+      'throw new Error("Public page fixture error");</script>';
+    const transport = vi.fn(async (url: URL) => ({
+      status: url.pathname === "/" ? 200 : 404,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: Buffer.from(url.pathname === "/" ? fixture : "Missing"),
+    }));
+
+    const result = await auditPublicBrowserPage(origin, "/", transport);
+
+    expect(result.links).toEqual([]);
+    expect(result.status).toBe(200);
+    expect(result.skippedRequests).toBeGreaterThanOrEqual(2);
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "javascript", detail: expect.stringContaining("Public page fixture error") }));
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "resource_http", address: "https://example.com/missing.js", status: 404 }));
+    expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual(["/", "/missing.js"]);
   },
   30_000,
 );

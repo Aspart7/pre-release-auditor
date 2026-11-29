@@ -31,3 +31,7 @@ export type BrowserApiResponse =
   | { ok: true; proof: BrowserProof; origin: string; initialPath: string }
   | { ok: true; pages: BrowserPageResult[] }
   | { ok: false; error: BrowserAuditError };
+
+export type PublicBrowserResponse =
+  | { ok: true; page: BrowserPageResult }
+  | { ok: false; error: Exclude<BrowserAuditError, "proof_missing"> };

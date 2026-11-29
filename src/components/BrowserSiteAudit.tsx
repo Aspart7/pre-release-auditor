@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AuditorLang } from "@/lib/audit/i18n";
-import type { BrowserApiResponse, BrowserAuditError, BrowserIssueKind, BrowserPageResult, BrowserProof } from "@/lib/audit/browser-types";
+import type { BrowserApiResponse, BrowserAuditError, BrowserIssue, BrowserIssueKind, BrowserPageResult, BrowserProof } from "@/lib/audit/browser-types";
 
 const copy = {
   ru: {
@@ -91,6 +91,19 @@ const issueCopy: Record<AuditorLang, Record<BrowserIssueKind, [string, string]>>
     javascript: ["JavaScript error", "Open this page’s console, find the error, and inspect the script and its dependencies."],
   },
 };
+
+export function BrowserIssueList({ issues, lang }: { issues: BrowserIssue[]; lang: AuditorLang }) {
+  return issues.map((issue, index) => {
+    const [title, fix] = issueCopy[lang][issue.kind];
+    return (
+      <div key={index} className="space-y-1 rounded-lg border border-amber-300/30 p-2">
+        <p className="font-bold text-[#FFB45B]">{title}{issue.status ? " · HTTP " + issue.status : ""}</p>
+        <p className="break-all font-mono text-xs">{issue.address}{issue.detail ? " · " + issue.detail : ""}</p>
+        <p>{fix}</p>
+      </div>
+    );
+  });
+}
 
 type Entry = { path: string; from: string | null };
 type Row = BrowserPageResult & { from: string | null };
@@ -227,16 +240,7 @@ export function BrowserSiteAudit({ lang, initialUrl }: { lang: AuditorLang; init
                 {!!row.skippedRequests && <p className="text-xs text-[#B5B1A7]">{t.skipped} {row.skippedRequests}</p>}
                 {row.limited && <p className="text-xs text-[#B5B1A7]">{t.limited}</p>}
                 {!row.issues.length && <p className="text-xs text-[#B5B1A7]">{t.noFindings}</p>}
-                {row.issues.map((issue, index) => {
-                  const [title, fix] = issueCopy[lang][issue.kind];
-                  return (
-                    <div key={index} className="space-y-1 rounded-lg border border-amber-300/30 p-2">
-                      <p className="font-bold text-[#FFB45B]">{title}{issue.status ? " · HTTP " + issue.status : ""}</p>
-                      <p className="break-all font-mono text-xs">{issue.address}{issue.detail ? " · " + issue.detail : ""}</p>
-                      <p>{fix}</p>
-                    </div>
-                  );
-                })}
+                <BrowserIssueList issues={row.issues} lang={lang} />
               </article>
             ))}
           </section>
