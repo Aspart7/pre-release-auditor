@@ -15,6 +15,19 @@ export type SourceContractParseResult =
       reason: string;
     };
 
+function redactSnippetValues(snippet: string, allowSet: Set<string>): string {
+  return snippet
+    .split(/\r?\n/)
+    .map((line) => {
+      const m = line.match(/^(\s*\d+:\s*)([a-zA-Z0-9_]+)\s*:\s*["'`].*["'`](\s*,?)$/);
+      if (m && m[2] && !allowSet.has(m[2])) {
+        return `${m[1]}${m[2]}: "<redacted>"${m[3] ?? ""}`;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
 export function parseSourceJsonObjectKeys(source: string): SourceContractParseResult {
   if (!source.trim()) {
     return { ok: false, reason: "исходник обработчика пуст" };
@@ -25,7 +38,7 @@ export function parseSourceJsonObjectKeys(source: string): SourceContractParseRe
   if (startIdx === -1) {
     return {
       ok: false,
-      reason: "неподерживаемый или динамический формат ответа (не найден объектный литерал NextResponse.json({ ... }))",
+      reason: "неподдерживаемый или динамический формат ответа (не найден объектный литерал NextResponse.json({ ... }))",
     };
   }
 
@@ -76,10 +89,11 @@ export function parseSourceJsonObjectKeys(source: string): SourceContractParseRe
     };
   }
 
+  const allowSet = new Set<string>(PUBLIC_PROFILE_CONTRACT);
   return {
     ok: true,
     keys,
-    snippet: collected.join("\n"),
+    snippet: redactSnippetValues(collected.join("\n"), allowSet),
     lineRange: `${startIdx + 1}-${endIdx + 1}`,
   };
 }
@@ -94,8 +108,10 @@ export function evaluateApiContractPayload(opts: {
   version: StandVersion;
   payload: unknown;
   sourceMatch?: SourceMatchInfo;
+  checkedAt?: string;
 }): AuditCheckItem {
   const { version, payload, sourceMatch } = opts;
+  const checkedAt = opts.checkedAt ?? new Date().toISOString();
   const route = `/api/stand/${version}/profile`;
   const expectedText = `Только разрешённые поля контракта: ${PUBLIC_PROFILE_CONTRACT.join(", ")}`;
 
@@ -105,6 +121,8 @@ export function evaluateApiContractPayload(opts: {
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: "Проверка не завершилась: ответ API не является JSON-объектом",
       impact: "Невозможно подтвердить отсутствие утечки лишних полей при некорректном формате ответа.",
@@ -129,6 +147,8 @@ export function evaluateApiContractPayload(opts: {
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: "Проверка не завершилась: API вернул пустой JSON-объект без полей контракта",
       impact: "Пустой ответ не может считаться успешным прохождением проверки публичного контракта.",
@@ -151,7 +171,7 @@ export function evaluateApiContractPayload(opts: {
   const missingFields = PUBLIC_PROFILE_CONTRACT.filter((k) => !keys.includes(k));
 
   const safeResponsePreview = JSON.stringify(
-    Object.fromEntries(keys.map((k) => [k, allowSet.has(k) ? "<public>" : "<EXTRA_FIELD>"])),
+    Object.fromEntries(keys.map((k) => [k, allowSet.has(k) ? "<allowed>" : "<EXTRA_REDACTED>"])),
     null,
     2
   );
@@ -162,10 +182,12 @@ export function evaluateApiContractPayload(opts: {
       category: "security",
       title: "Контракт публичного API (/profile): лишние внутренние поля",
       status: "confirmed_issue",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Найдены лишние поля в JSON-ответе: ${leakedFields.join(", ")}`,
       impact:
-        "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые токены прямо в публичном JSON.",
+        "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые поля прямо в публичном JSON.",
       suggestedFix:
         "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать лишние поля из публичного обработчика.",
       evidence: {
@@ -184,6 +206,8 @@ export function evaluateApiContractPayload(opts: {
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Проверка не завершилась: отсутствуют ожидаемые поля контракта (${missingFields.join(", ")})`,
       impact: "Ответ API не соответствует полному контракту — нельзя подтвердить корректность отдачи.",
@@ -203,6 +227,8 @@ export function evaluateApiContractPayload(opts: {
     category: "security",
     title: "Контракт публичного API (/profile): соответствие белому списку",
     status: "passed",
+    dataSource: "live_stand_request",
+    checkedAt,
     expected: expectedText,
     actual: `JSON-ответ содержит строго разрешённые поля: ${keys.join(", ")}`,
     impact: "Утечка внутренних полей через публичный API исключена.",
@@ -217,10 +243,7 @@ export function evaluateApiContractPayload(opts: {
   };
 }
 
-function tryReadSourceMatch(
-  version: StandVersion,
-  rootDir: string
-): SourceMatchInfo | undefined {
+function tryReadSourceMatch(version: StandVersion, rootDir: string): SourceMatchInfo | undefined {
   const relPath = `src/app/api/stand/${version}/profile/route.ts`;
   const absPath = path.join(rootDir, relPath);
   try {
@@ -241,20 +264,33 @@ function tryReadSourceMatch(
 export async function checkLiveApiContract(
   origin: string,
   version: StandVersion,
-  rootDir: string = process.cwd()
+  rootDir: string = process.cwd(),
+  options?: { timeoutMs?: number; fetcher?: typeof fetch }
 ): Promise<AuditCheckItem> {
+  const checkedAt = new Date().toISOString();
   const relPath = `src/app/api/stand/${version}/profile/route.ts`;
-  const route = `/api/stand/${version}/profile`;
+  const route = version === "fixed" ? "/api/stand/fixed/profile" : "/api/stand/original/profile";
   const sourceMatch = tryReadSourceMatch(version, rootDir);
+  const fetcher = options?.fetcher ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 6000;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(`${origin}${route}`, { cache: "no-store" });
-    if (!res.ok) {
+    const res = await fetcher(`${origin.replace(/\/$/, "")}${route}`, {
+      cache: "no-store",
+      redirect: "manual",
+      signal: controller.signal,
+    });
+    if (res.status < 200 || res.status >= 300) {
       return {
         id: "sec-api-contract",
         category: "security",
         title: "Контракт публичного API (/profile)",
         status: "inconclusive",
+        dataSource: "live_stand_request",
+        checkedAt,
         expected: `HTTP 200 и поля: ${PUBLIC_PROFILE_CONTRACT.join(", ")}`,
         actual: `Проверка не завершилась: ${route} вернул HTTP ${res.status}`,
         impact: "Не удалось получить фактический ответ публичного API для сверки с контрактом.",
@@ -269,15 +305,18 @@ export async function checkLiveApiContract(
     }
 
     const payload: unknown = await res.json();
-    return evaluateApiContractPayload({ version, payload, sourceMatch });
+    return evaluateApiContractPayload({ version, payload, sourceMatch, checkedAt });
   } catch (err) {
+    const isTimeout = err instanceof Error && err.name === "AbortError";
     return {
       id: "sec-api-contract",
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: `Только разрешённые поля контракта: ${PUBLIC_PROFILE_CONTRACT.join(", ")}`,
-      actual: `Проверка не завершилась: ошибка запроса/разбора JSON (${err instanceof Error ? err.message : String(err)})`,
+      actual: `Проверка не завершилась: ${isTimeout ? `таймаут (${timeoutMs} мс)` : err instanceof Error ? err.message : String(err)}`,
       impact: "Не удалось прочитать фактический JSON-ответ публичного API.",
       suggestedFix: "Проверить доступность маршрута /api/stand/[version]/profile и формат ответа.",
       evidence: {
@@ -287,6 +326,8 @@ export async function checkLiveApiContract(
         route,
       },
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -294,6 +335,7 @@ export function checkSourceApiContract(
   version: StandVersion,
   rootDir: string = process.cwd()
 ): AuditCheckItem {
+  const checkedAt = new Date().toISOString();
   const relPath = `src/app/api/stand/${version}/profile/route.ts`;
   const absPath = path.join(rootDir, relPath);
   const route = `/api/stand/${version}/profile`;
@@ -305,6 +347,8 @@ export function checkSourceApiContract(
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: "Проверка не завершилась: файл обработчика недоступен в серверном бандле",
       impact: "Не удалось прочитать исходник маршрута.",
@@ -322,6 +366,8 @@ export function checkSourceApiContract(
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Проверка не завершилась: ошибка чтения файла (${err instanceof Error ? err.message : String(err)})`,
       impact: "Не удалось прочитать исходник маршрута.",
@@ -337,6 +383,8 @@ export function checkSourceApiContract(
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Проверка не завершилась: ${parsed.reason}`,
       impact:
@@ -356,10 +404,12 @@ export function checkSourceApiContract(
       category: "security",
       title: "Контракт публичного API (/profile): лишние внутренние поля",
       status: "confirmed_issue",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Найдены лишние поля в ответе: ${leakedFields.join(", ")}`,
       impact:
-        "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые токены прямо в публичном JSON.",
+        "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые поля прямо в публичном JSON.",
       suggestedFix:
         "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать лишние поля из публичного обработчика.",
       evidence: {
@@ -378,6 +428,8 @@ export function checkSourceApiContract(
       category: "security",
       title: "Контракт публичного API (/profile)",
       status: "inconclusive",
+      dataSource: "live_stand_request",
+      checkedAt,
       expected: expectedText,
       actual: `Проверка не завершилась: в ответе отсутствуют ожидаемые поля контракта (${missingFields.join(", ")})`,
       impact: "Неполный набор полей не подтверждает корректную реализацию публичного контракта.",
@@ -397,6 +449,8 @@ export function checkSourceApiContract(
     category: "security",
     title: "Контракт публичного API (/profile): соответствие белому списку",
     status: "passed",
+    dataSource: "live_stand_request",
+    checkedAt,
     expected: expectedText,
     actual: `Возвращаются строго ${parsed.keys.join(", ")}`,
     impact: "Утечка внутренних полей через публичный API исключена.",
@@ -431,6 +485,7 @@ export function checkDependencyLockfile(
   version: StandVersion,
   rootDir: string = process.cwd()
 ): AuditCheckItem {
+  const checkedAt = new Date().toISOString();
   const relPath = `fixtures/${version}-lockfile.json`;
   const absPath = path.join(rootDir, relPath);
   if (!fs.existsSync(absPath)) {
@@ -439,6 +494,8 @@ export function checkDependencyLockfile(
       category: "security",
       title: "Проверка lockfile-фида зависимостей (minimist)",
       status: "inconclusive",
+      dataSource: "fixture_lockfile",
+      checkedAt,
       expected: "minimist >= 1.2.6",
       actual: "Проверка не завершилась: фикстура lockfile недоступна в серверном бандле",
       impact: "Не удалось прочитать lockfile-фид.",
@@ -456,6 +513,8 @@ export function checkDependencyLockfile(
       category: "security",
       title: "Проверка lockfile-фида зависимостей (minimist)",
       status: "inconclusive",
+      dataSource: "fixture_lockfile",
+      checkedAt,
       expected: "minimist >= 1.2.6",
       actual: `Проверка не завершилась: повреждённый JSON в lockfile (${err instanceof Error ? err.message : String(err)})`,
       impact: "Некорректный lockfile не позволяет подтвердить безопасность зависимостей.",
@@ -472,6 +531,8 @@ export function checkDependencyLockfile(
       category: "security",
       title: "Проверка lockfile-фида зависимостей (minimist)",
       status: "inconclusive",
+      dataSource: "fixture_lockfile",
+      checkedAt,
       expected: "minimist >= 1.2.6",
       actual: "Проверка не завершилась: не удалось распознать semver-версию minimist в lockfile",
       impact: "Отсутствие корректной версии зависимости не может засчитываться как «Прошло».",
@@ -487,6 +548,8 @@ export function checkDependencyLockfile(
       category: "security",
       title: "Проверка lockfile-фида зависимостей (minimist)",
       status: "confirmed_issue",
+      dataSource: "fixture_lockfile",
+      checkedAt,
       expected: "minimist >= 1.2.6 (без известных бюллетеней Prototype Pollution)",
       actual: `Зафиксирована уязвимая версия minimist@${foundVer} в тестовом lockfile`,
       impact:
@@ -507,6 +570,8 @@ export function checkDependencyLockfile(
     category: "security",
     title: "Проверка lockfile-фида зависимостей (minimist)",
     status: "passed",
+    dataSource: "fixture_lockfile",
+    checkedAt,
     expected: "minimist >= 1.2.6",
     actual: `Зафиксирована актуальная версия minimist@${foundVer}`,
     impact: "Известный бюллетень GHSA-xvch-5gv4-984h закрыт.",

@@ -3,61 +3,151 @@ import type { AuditCheckItem } from "./types";
 
 export interface HttpHeaderSnapshot {
   route: string;
-  setCookie: string | null;
+  setCookie?: string | null;
+  setCookies?: string[];
   csp: string | null;
   xContentTypeOptions: string | null;
+  checkedAt?: string;
+}
+
+function redactCookieHeader(rawCookie: string): string {
+  const idx = rawCookie.indexOf("=");
+  const semi = rawCookie.indexOf(";");
+  if (idx === -1) return rawCookie;
+  const name = rawCookie.slice(0, idx).trim();
+  const rest = semi === -1 ? "" : rawCookie.slice(semi);
+  return `${name}=***${rest}`;
+}
+
+function parseCspDirectives(cspRaw: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  const parts = cspRaw
+    .split(";")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const tokens = part.split(/\s+/).filter(Boolean);
+    const name = tokens[0]?.toLowerCase();
+    if (!name) continue;
+    map.set(name, tokens.slice(1).map((t) => t.toLowerCase()));
+  }
+  return map;
 }
 
 export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheckItem[] {
-  const cookie = snapshot.setCookie || "";
-  const hasHttpOnly = /;\s*HttpOnly/i.test(cookie);
-  const hasSecure = /;\s*Secure/i.test(cookie);
-  const hasSameSite = /;\s*SameSite=(Strict|Lax)/i.test(cookie);
-  const cookieOk = Boolean(cookie) && hasHttpOnly && hasSecure && hasSameSite;
+  const checkedAt = snapshot.checkedAt ?? new Date().toISOString();
+  const rawCookies =
+    snapshot.setCookies && snapshot.setCookies.length > 0
+      ? snapshot.setCookies
+      : snapshot.setCookie
+        ? [snapshot.setCookie]
+        : [];
 
-  const missingFlags = [
-    !hasHttpOnly ? "HttpOnly" : null,
-    !hasSecure ? "Secure" : null,
-    !hasSameSite ? "SameSite" : null,
-  ].filter(Boolean);
+  // Locate specifically stand_session cookie across all Set-Cookie headers
+  const targetCookie =
+    rawCookies.find((entry) => /^stand_session\s*=/i.test(entry.trim())) ?? null;
+
+  let cookieStatus: AuditCheckItem["status"] = "confirmed_issue";
+  let cookieActual = "Заголовок Set-Cookie для stand_session отсутствует";
+  if (targetCookie) {
+    const hasHttpOnly = /(^|;\s*)httponly(\s*;|\s*$)/i.test(targetCookie);
+    const hasSecure = /(^|;\s*)secure(\s*;|\s*$)/i.test(targetCookie);
+    const sameSiteMatch = targetCookie.match(/(?:^|;\s*)samesite=([a-z]+)/i);
+    const actualSameSite = sameSiteMatch?.[1] ?? null;
+    const sameSiteValid =
+      actualSameSite !== null &&
+      (actualSameSite.toLowerCase() === "lax" || actualSameSite.toLowerCase() === "strict");
+
+    const missingFlags = [
+      !hasHttpOnly ? "HttpOnly" : null,
+      !hasSecure ? "Secure" : null,
+      !actualSameSite ? "SameSite" : !sameSiteValid ? `SameSite=${actualSameSite}` : null,
+    ].filter(Boolean);
+
+    if (hasHttpOnly && hasSecure && sameSiteValid) {
+      cookieStatus = "passed";
+      const canonicalSameSite =
+        actualSameSite.toLowerCase() === "strict" ? "Strict" : "Lax";
+      cookieActual = `Установлены HttpOnly; Secure; SameSite=${canonicalSameSite}`;
+    } else {
+      cookieActual = `stand_session найдена, не выполнены требования: ${missingFlags.join(", ")}`;
+    }
+  } else if (rawCookies.length > 0) {
+    cookieActual =
+      "Set-Cookie присутствует только для других cookie, но отсутствует для целевой stand_session";
+  }
+
+  const redactedCookies =
+    rawCookies.length > 0
+      ? rawCookies.map((c) => `Set-Cookie: ${redactCookieHeader(c)}`).join("\n")
+      : "Set-Cookie: <missing>";
 
   const cookieCheck: AuditCheckItem = {
     id: "param-cookie-flags",
     category: "params",
     title: "Атрибуты сессионной cookie (stand_session)",
-    status: cookieOk ? "passed" : "confirmed_issue",
-    expected: "Set-Cookie содержит HttpOnly, Secure и SameSite=Lax/Strict",
-    actual: cookie
-      ? missingFlags.length > 0
-        ? `Cookie найдена, отсутствуют флаги: ${missingFlags.join(", ")}`
-        : "Установлены HttpOnly; Secure; SameSite=Lax"
-      : "Заголовок Set-Cookie отсутствует",
+    status: cookieStatus,
+    dataSource: "live_stand_request",
+    checkedAt,
+    expected: "Set-Cookie для stand_session содержит HttpOnly, Secure и SameSite=Lax/Strict",
+    actual: cookieActual,
     impact:
-      "Без HttpOnly и SameSite клиентский скрипт может прочитать cookie или отправить запрос с чужого сайта (XSS/CSRF).",
+      "Без HttpOnly, Secure и SameSite клиентский скрипт или сторонний сайт может перехватить сессию или выполнить CSRF-запрос.",
     suggestedFix:
-      "Добавить ; HttpOnly; Secure; SameSite=Lax к сессионной cookie в middleware / Set-Cookie.",
+      "Добавить ; HttpOnly; Secure; SameSite=Lax к cookie stand_session в middleware.",
     evidence: {
       route: snapshot.route,
-      headerSnippet: cookie ? `Set-Cookie: ${cookie.replace(/=[^;]+/, "=***")}` : "Set-Cookie: <missing>",
+      headerSnippet: redactedCookies,
     },
   };
 
-  const csp = snapshot.csp || "";
-  const cspOk = Boolean(csp) && /frame-ancestors\s+'none'/i.test(csp);
+  // Strict per-directive CSP verification
+  const cspRaw = (snapshot.csp || "").trim();
+  const directives = cspRaw ? parseCspDirectives(cspRaw) : new Map<string, string[]>();
+  const defaultSrcTokens = directives.get("default-src") ?? [];
+  const frameAncestorsTokens = directives.get("frame-ancestors") ?? [];
+  const hasDefaultSelf = defaultSrcTokens.includes("'self'");
+  const hasFrameNone = frameAncestorsTokens.includes("'none'");
+
+  const cspProblems: string[] = [];
+  if (!cspRaw) {
+    cspProblems.push("заголовок Content-Security-Policy отсутствует");
+  } else {
+    if (!directives.has("default-src")) {
+      cspProblems.push("отсутствует директива default-src");
+    } else if (!hasDefaultSelf) {
+      cspProblems.push(`default-src не содержит 'self' (${defaultSrcTokens.join(" ") || "пусто"})`);
+    }
+    if (!directives.has("frame-ancestors")) {
+      cspProblems.push("отсутствует директива frame-ancestors");
+    } else if (!hasFrameNone) {
+      cspProblems.push(
+        `frame-ancestors не содержит 'none' (${frameAncestorsTokens.join(" ") || "пусто"})`
+      );
+    }
+  }
+
+  const cspOk = Boolean(cspRaw) && hasDefaultSelf && hasFrameNone;
   const cspCheck: AuditCheckItem = {
     id: "param-csp",
     category: "params",
     title: "Заголовок Content-Security-Policy (CSP)",
     status: cspOk ? "passed" : "confirmed_issue",
-    expected: "Задан Content-Security-Policy с default-src 'self' и frame-ancestors 'none'",
-    actual: csp ? `Установлен: ${csp.slice(0, 88)}...` : "Заголовок Content-Security-Policy отсутствует",
+    dataSource: "live_stand_request",
+    checkedAt,
+    expected: "Content-Security-Policy включает default-src 'self' и frame-ancestors 'none'",
+    actual: cspOk
+      ? "Проверены директивы: default-src 'self' и frame-ancestors 'none'"
+      : `Нарушение CSP: ${cspProblems.join("; ")}`,
     impact:
-      "Браузер не ограничивает загрузку посторонних скриптов и позволяет встраивать страницу в скрытый iframe (кликджекинг).",
+      "При отсутствии default-src 'self' или frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
     suggestedFix:
-      "Включить Content-Security-Policy с default-src 'self' и frame-ancestors 'none'.",
+      "Установить Content-Security-Policy с директивами default-src 'self' и frame-ancestors 'none'.",
     evidence: {
       route: snapshot.route,
-      headerSnippet: csp ? `Content-Security-Policy: ${csp}` : "Content-Security-Policy: <missing>",
+      headerSnippet: cspRaw
+        ? `Content-Security-Policy: ${cspRaw}`
+        : "Content-Security-Policy: <missing>",
     },
   };
 
@@ -68,6 +158,8 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
     category: "params",
     title: "Защита от MIME-sniffing (X-Content-Type-Options)",
     status: xctoOk ? "passed" : "confirmed_issue",
+    dataSource: "live_stand_request",
+    checkedAt,
     expected: "X-Content-Type-Options: nosniff",
     actual: xcto ? `X-Content-Type-Options: ${xcto}` : "Заголовок X-Content-Type-Options отсутствует",
     impact: "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",
@@ -85,32 +177,89 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
 
 export async function checkLiveHttpParameters(
   baseUrl: string,
-  version: StandVersion
+  version: StandVersion,
+  options?: { timeoutMs?: number; fetcher?: typeof fetch }
 ): Promise<AuditCheckItem[]> {
-  const route = `/stand/${version}`;
+  const checkedAt = new Date().toISOString();
+  const route = version === "fixed" ? "/stand/fixed" : "/stand/original";
   const url = `${baseUrl.replace(/\/$/, "")}${route}`;
+  const fetcher = options?.fetcher ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 6000;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
-    const res = await fetch(url, { method: "GET", redirect: "manual" });
+    const res = await fetcher(url, {
+      method: "GET",
+      redirect: "manual",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    if (res.status < 200 || res.status >= 300) {
+      const location = res.headers.get("location");
+      const reason =
+        res.status >= 300 && res.status < 400
+          ? `Неожиданный редирект HTTP ${res.status}${location ? ` -> ${location}` : ""}`
+          : `Ошибочный HTTP статус ${res.status}`;
+      return [
+        {
+          id: "param-http-status",
+          category: "params",
+          title: `HTTP-проверка маршрута ${route}`,
+          status: "inconclusive",
+          dataSource: "live_stand_request",
+          checkedAt,
+          expected: "HTTP 200 OK с целевого маршрута стенда для проверки заголовков",
+          actual: `Проверка не завершилась: ${reason}`,
+          impact: "Невозможно достоверно оценить защитные заголовки при не-2xx ответе или редиректе.",
+          suggestedFix: "Проверить доступность маршрута без редиректов и повторить проверку.",
+          evidence: {
+            route,
+            headerSnippet: `HTTP ${res.status}${location ? `\nLocation: ${location}` : ""}`,
+          },
+        },
+      ];
+    }
+
+    const headersExt = res.headers as Headers & { getSetCookie?: () => string[] };
+    const multiCookies =
+      typeof headersExt.getSetCookie === "function" ? headersExt.getSetCookie() : [];
+    const fallbackCookie = res.headers.get("set-cookie");
+    const setCookies =
+      multiCookies.length > 0 ? multiCookies : fallbackCookie ? [fallbackCookie] : [];
+
     return evaluateHttpParameters({
       route,
-      setCookie: res.headers.get("set-cookie"),
+      setCookies,
       csp: res.headers.get("content-security-policy"),
       xContentTypeOptions: res.headers.get("x-content-type-options"),
+      checkedAt,
     });
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "Network request failed";
+    const isTimeout = err instanceof Error && err.name === "AbortError";
+    const errMsg = isTimeout
+      ? `Таймаут запроса (${timeoutMs} мс)`
+      : err instanceof Error
+        ? err.message
+        : "Сетевая ошибка";
     return [
       {
         id: "param-http-unreachable",
         category: "params",
         title: `HTTP-проверка маршрута ${route}`,
         status: "inconclusive",
+        dataSource: "live_stand_request",
+        checkedAt,
         expected: "HTTP 200 со стенда и разбор защитных заголовков",
-        actual: `Запрос завершился ошибкой: ${errMsg}`,
+        actual: `Проверка не завершилась: ${errMsg}`,
         impact: "Не удалось получить заголовки ответа от сервера.",
         suggestedFix: "Проверить доступность сервера и повторить HTTP-проверку.",
         evidence: { route },
       },
     ];
+  } finally {
+    clearTimeout(timer);
   }
 }

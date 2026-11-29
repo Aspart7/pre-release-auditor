@@ -8,10 +8,15 @@ export type AuditStatus =
   | "needs_review"
   | "inconclusive";
 
+export type AuditDataSource =
+  | "recorded_playwright"
+  | "live_stand_request"
+  | "fixture_lockfile";
+
 export const AUDIT_STATUS_LABEL: Record<AuditStatus, string> = {
   passed: "Прошло",
   confirmed_issue: "Подтверждена проблема",
-  needs_review: "Требует проверки",
+  needs_review: "Требует уточнения",
   inconclusive: "Проверка не завершилась",
 };
 
@@ -34,6 +39,7 @@ export interface AuditFindingEvidence {
   headerSnippet?: string;
   storageResult?: {
     ok: boolean;
+    errorType?: "missing" | "uninitialized" | "corrupt" | "read_error";
     expectedCount: number;
     actualCount: number | null;
     error?: string;
@@ -48,6 +54,8 @@ export interface AuditCheckItem {
   category: AuditCategory;
   title: string;
   status: AuditStatus;
+  dataSource?: AuditDataSource;
+  checkedAt?: string;
   expected: string;
   actual: string;
   impact: string;

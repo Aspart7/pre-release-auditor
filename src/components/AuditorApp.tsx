@@ -1,13 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Code2,
+  Database,
   ExternalLink,
   HelpCircle,
   Lock,
@@ -21,13 +23,30 @@ import {
 } from "lucide-react";
 import type { StandVersion } from "@/lib/public-contract";
 import {
-  AUDIT_STATUS_LABEL,
+  AUDITOR_STATUS_LABELS,
+  DATA_SOURCE_LABELS,
+  localizeCheckForDisplay,
+  type AuditorLang,
+} from "@/lib/audit/i18n";
+import { validateLiveApiResponse } from "@/lib/audit/schema";
+import {
   summarizeChecks,
   type AuditCategory,
   type AuditCheckItem,
+  type AuditDataSource,
   type AuditRunReport,
   type AuditStatus,
 } from "@/lib/audit/types";
+
+interface AuditorAppProps {
+  originalReport: AuditRunReport;
+  fixedReport: AuditRunReport;
+  initialDemoOpen: boolean;
+  initialTab: AuditCategory;
+  initialVersion: StandVersion;
+  initialLang: AuditorLang;
+  reportValidationError: string | null;
+}
 
 interface LiveSyncState {
   status: "idle" | "loading" | "live" | "error";
@@ -36,15 +55,7 @@ interface LiveSyncState {
   checks: AuditCheckItem[] | null;
 }
 
-interface AuditorAppProps {
-  originalReport: AuditRunReport;
-  fixedReport: AuditRunReport;
-  initialDemoOpen: boolean;
-  initialTab: AuditCategory;
-  initialVersion: StandVersion;
-}
-
-function StatusBadge({ status }: { status: AuditStatus }) {
+function StatusBadge({ status, lang }: { status: AuditStatus; lang: AuditorLang }) {
   const styles: Record<AuditStatus, string> = {
     passed: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
     confirmed_issue: "border-[#FFB45B]/50 bg-[#FFB45B]/15 text-[#FFB45B]",
@@ -59,8 +70,40 @@ function StatusBadge({ status }: { status: AuditStatus }) {
       {status === "confirmed_issue" && <AlertTriangle className="h-3.5 w-3.5" />}
       {status === "needs_review" && <HelpCircle className="h-3.5 w-3.5" />}
       {status === "inconclusive" && <ShieldAlert className="h-3.5 w-3.5" />}
-      <span>{AUDIT_STATUS_LABEL[status]}</span>
+      <span>{AUDITOR_STATUS_LABELS[lang][status]}</span>
     </span>
+  );
+}
+
+function formatUtcShort(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
+}
+
+function SourceAndTimeMeta({
+  item,
+  lang,
+  fallbackGeneratedAt,
+}: {
+  item: AuditCheckItem;
+  lang: AuditorLang;
+  fallbackGeneratedAt: string;
+}) {
+  const src: AuditDataSource = item.dataSource ?? (item.category === "logic" ? "recorded_playwright" : "live_stand_request");
+  const when = item.checkedAt ?? fallbackGeneratedAt;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-[#8E8B82]">
+      <span className="inline-flex items-center gap-1 text-[#B5B1A7]">
+        <Database className="h-3 w-3 text-[#FFB45B]" />
+        <span>{DATA_SOURCE_LABELS[lang][src]}</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Clock className="h-3 w-3" />
+        <span>{formatUtcShort(when)}</span>
+      </span>
+    </div>
   );
 }
 
@@ -70,7 +113,10 @@ export function AuditorApp({
   initialDemoOpen,
   initialTab,
   initialVersion,
+  initialLang,
+  reportValidationError,
 }: AuditorAppProps) {
+  const [lang, setLang] = useState<AuditorLang>(initialLang);
   const [reportStarted, setReportStarted] = useState(initialDemoOpen);
   const [version, setVersion] = useState<StandVersion>(initialVersion);
   const [activeTab, setActiveTab] = useState<AuditCategory>(initialTab);
@@ -82,18 +128,66 @@ export function AuditorApp({
   const [selectedSecurityId, setSelectedSecurityId] = useState<string>("sec-api-contract");
   const [selectedParamId, setSelectedParamId] = useState<string>("param-cookie-flags");
 
+  const isEn = lang === "en";
+  const syncUrl = useCallback(
+    (next: { lang: AuditorLang; demo: boolean; tab: AuditCategory; version: StandVersion }) => {
+      if (typeof window === "undefined") return;
+      const u = new URL(window.location.href);
+      u.searchParams.set("lang", next.lang);
+      if (next.demo) {
+        u.searchParams.set("demo", "1");
+      } else {
+        u.searchParams.delete("demo");
+      }
+      u.searchParams.set("tab", next.tab);
+      u.searchParams.set("version", next.version);
+      window.history.pushState(next, "", u.toString());
+    },
+    []
+  );
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const sp = new URLSearchParams(window.location.search);
+      setLang(sp.get("lang") === "en" ? "en" : "ru");
+      setReportStarted(sp.get("demo") === "1");
+      const rawTab = sp.get("tab");
+      setActiveTab(rawTab === "security" || rawTab === "params" ? rawTab : "logic");
+      setVersion(sp.get("version") === "fixed" ? "fixed" : "original");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
   const currentLive = liveState[version];
   const baseReport = version === "fixed" ? fixedReport : originalReport;
-  const activeChecks = currentLive.checks
-    ? [
-        ...baseReport.checks.filter((c) => c.category === "logic"),
-        ...currentLive.checks,
-      ]
-    : baseReport.checks;
 
+  // When live fails, mark non-logic fallback items explicitly as recorded_playwright
+  const rawActiveChecks =
+    currentLive.status === "live" && currentLive.checks
+      ? [...baseReport.checks.filter((c) => c.category === "logic"), ...currentLive.checks]
+      : baseReport.checks.map((c): AuditCheckItem =>
+          c.category === "logic"
+            ? c
+            : currentLive.status === "error"
+              ? {
+                  ...c,
+                  dataSource:
+                    c.dataSource === "fixture_lockfile"
+                      ? "fixture_lockfile"
+                      : "recorded_playwright",
+                }
+              : c
+        );
+
+  const activeChecks = rawActiveChecks.map((item) => localizeCheckForDisplay(item, lang));
   const summary = summarizeChecks(activeChecks);
 
-  const logicCheck = activeChecks.find((c) => c.category === "logic") ?? baseReport.checks[0];
+  const logicCheck = activeChecks.find((c) => c.category === "logic") ?? activeChecks[0];
   const securityChecks = activeChecks.filter((c) => c.category === "security");
   const paramChecks = activeChecks.filter((c) => c.category === "params");
 
@@ -101,32 +195,35 @@ export function AuditorApp({
     securityChecks.find((c) => c.id === selectedSecurityId) ?? securityChecks[0];
   const selectedParam = paramChecks.find((c) => c.id === selectedParamId) ?? paramChecks[0];
 
-  const syncLiveChecks = async (targetVersion: StandVersion) => {
+  const syncLiveChecks = useCallback(async (targetVersion: StandVersion) => {
     setLiveState((prev) => ({
       ...prev,
       [targetVersion]: { ...prev[targetVersion], status: "loading", error: undefined },
     }));
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
     try {
-      const res = await fetch(`/api/audit/live?version=${targetVersion}`, { cache: "no-store" });
+      const res = await fetch(`/api/audit/live?version=${targetVersion}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (!res.ok) {
-        const msg = `HTTP ${res.status} от /api/audit/live`;
         setLiveState((prev) => ({
           ...prev,
-          [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+          [targetVersion]: {
+            status: "error",
+            error: `HTTP ${res.status} /api/audit/live`,
+            checks: null,
+          },
         }));
         return;
       }
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        checkedAt?: string;
-        checks?: AuditCheckItem[];
-      };
-      if (data.ok === false || !Array.isArray(data.checks)) {
-        const msg = data.error || "Сервер не вернул список live-проверок";
+      const rawJson: unknown = await res.json();
+      const validated = validateLiveApiResponse(rawJson);
+      if (!validated.ok) {
         setLiveState((prev) => ({
           ...prev,
-          [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+          [targetVersion]: { status: "error", error: validated.error, checks: null },
         }));
         return;
       }
@@ -134,43 +231,63 @@ export function AuditorApp({
         ...prev,
         [targetVersion]: {
           status: "live",
-          checkedAt: data.checkedAt,
-          checks: data.checks ?? null,
+          checkedAt: validated.checkedAt,
+          checks: validated.checks,
         },
       }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg =
+        err instanceof Error && err.name === "AbortError"
+          ? "Request timed out"
+          : err instanceof Error
+            ? err.message
+            : String(err);
       setLiveState((prev) => ({
         ...prev,
-        [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+        [targetVersion]: { status: "error", error: msg, checks: null },
       }));
+    } finally {
+      window.clearTimeout(timer);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (reportStarted && currentLive.status === "idle") {
       void syncLiveChecks(version);
     }
-  }, [reportStarted, version, currentLive.status]);
+  }, [reportStarted, version, currentLive.status, syncLiveChecks]);
 
-  const handleStartDemo = () => {
+  const handleStartAction1 = () => {
     setReportStarted(true);
+    setVersion("original");
     setActiveTab("logic");
-    void syncLiveChecks(version);
+    syncUrl({ lang, demo: true, tab: "logic", version: "original" });
+    void syncLiveChecks("original");
   };
 
   const handleToggleVersion = () => {
     const next: StandVersion = version === "original" ? "fixed" : "original";
     setVersion(next);
     setPinExpanded(true);
+    syncUrl({ lang, demo: reportStarted, tab: activeTab, version: next });
+  };
+
+  const handleSelectTab = (nextTab: AuditCategory) => {
+    setActiveTab(nextTab);
+    syncUrl({ lang, demo: reportStarted, tab: nextTab, version });
+  };
+
+  const handleSwitchLang = (nextLang: AuditorLang) => {
+    setLang(nextLang);
+    syncUrl({ lang: nextLang, demo: reportStarted, tab: activeTab, version });
   };
 
   const isFixed = version === "fixed";
   const pinBox = logicCheck?.evidence.pinBoxPct ?? {
-    leftPct: 52.8,
-    topPct: 26.5,
-    widthPct: 40.5,
-    heightPct: 6.5,
+    leftPct: 53.2,
+    topPct: 22.75,
+    widthPct: 32.97,
+    heightPct: 6,
   };
 
   const tabCounts: Record<AuditCategory, number> = {
@@ -181,31 +298,53 @@ export function AuditorApp({
 
   return (
     <div className="bg-coord-grid min-h-screen">
-      {/* Compact Header */}
+      {/* Compact Header with Explicit RU / EN Language Switcher */}
       <header className="sticky top-0 z-30 border-b border-[#F4F0E8]/10 bg-[#0D1321]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FFB45B]/50 bg-[#151D30] font-mono text-xs font-bold text-[#FFB45B]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#FFB45B]/50 bg-[#151D30] font-mono text-xs font-bold text-[#FFB45B]">
               PR
             </span>
-            <div>
-              <p className="font-display text-sm font-bold text-[#F4F0E8]">
-                Проверка сайта перед релизом
+            <div className="min-w-0">
+              <p className="truncate font-display text-sm font-bold text-[#F4F0E8]">
+                {isEn ? "Pre-Release Site Auditor" : "Проверка сайта перед релизом"}
               </p>
-              <p className="font-mono text-[10px] text-[#8E8B82]">
-                Тестовый стенд Kaspian Flow · /stand/original & /stand/fixed
+              <p className="truncate font-mono text-[10px] text-[#8E8B82]">
+                {isEn
+                  ? "Controlled Test Stand Kaspian Flow · /stand/original & /stand/fixed"
+                  : "Тестовый стенд Kaspian Flow · /stand/original & /stand/fixed"}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
+            <div
+              role="group"
+              aria-label={isEn ? "Switch language" : "Переключить язык"}
+              className="flex items-center rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] p-0.5 font-mono text-[11px] font-bold"
+            >
+              {(["ru", "en"] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSwitchLang(code)}
+                  aria-pressed={lang === code}
+                  className={`min-h-[30px] rounded-lg px-2 uppercase ${
+                    lang === code ? "bg-[#FFB45B] text-[#101625]" : "text-[#B5B1A7] hover:text-[#F4F0E8]"
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+
             <a
               href={`/stand/${version}`}
               target="_blank"
               rel="noopener noreferrer"
               className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
             >
-              <span>Открыть стенд ({version})</span>
+              <span>{isEn ? `Test stand (${version})` : `Тестовый стенд (${version})`}</span>
               <ExternalLink className="h-3.5 w-3.5 text-[#FFB45B]" />
             </a>
             <a
@@ -222,51 +361,74 @@ export function AuditorApp({
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-8 sm:py-10">
+        {reportValidationError && (
+          <div
+            data-testid="report-schema-error-banner"
+            role="alert"
+            className="rounded-2xl border border-rose-400/40 bg-rose-500/10 p-4 text-xs text-rose-200"
+          >
+            <strong>
+              {isEn ? "Stored report validation failed: " : "Ошибка схемы сохранённого отчёта: "}
+            </strong>
+            <span>{reportValidationError}</span>
+          </div>
+        )}
+
         {!reportStarted ? (
-          /* Initial Focused Hero View With One Clear CTA */
+          /* Initial Focused View: 1 Clear Sentence + 2-Step Guided Action */
           <section className="rounded-3xl border border-[#F4F0E8]/14 bg-[#151D30] p-6 shadow-2xl sm:p-10">
             <div className="max-w-3xl space-y-5">
               <span className="inline-flex items-center gap-2 rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#FFB45B]">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                <span>3 автоматические проверки до публикации</span>
+                <span>
+                  {isEn
+                    ? "Controlled Kaspian Flow Test Stand · 3 pre-release checks"
+                    : "Контролируемый тестовый стенд Kaspian Flow · 3 вида проверок"}
+                </span>
               </span>
 
               <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F0E8] sm:text-5xl">
-                Проверка сайта перед релизом
+                {isEn ? "Pre-Release Site Auditor" : "Проверка сайта перед релизом"}
               </h1>
 
               <p className="text-base leading-relaxed text-[#E3DFD6] sm:text-lg">
-                За 30 секунд показывает три критичных класса сбоев на реальном стенде{" "}
-                <span className="font-mono text-[#FFB45B]">Kaspian Flow</span>: утечку внутренних
-                полей в коде API, «тихую потерю лида» в форме и слабые HTTP-параметры.
+                {isEn
+                  ? "Shows on a controlled Kaspian Flow test stand whether a submitted lead was actually saved, whether the public profile API matches its contract, and whether HTTP security headers are configured."
+                  : "Показывает на контролируемом тестовом стенде Kaspian Flow, сохранилась ли заявка после отправки формы, совпадает ли API с ожидаемым контрактом и выставлены ли указанные HTTP-настройки."}
               </p>
 
               <div className="grid gap-3 pt-1 sm:grid-cols-3">
                 <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
                   <Code2 className="h-5 w-5 text-[#FFB45B]" />
                   <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    1. Уязвимости
+                    {isEn ? "1. Vulnerabilities" : "1. Уязвимости"}
                   </h2>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
-                    Сверка кода API с белым списком контракта и lockfile-фида с бюллетенем GHSA.
+                    {isEn
+                      ? "Checks /api/stand/[version]/profile against PUBLIC_PROFILE_CONTRACT plus test lockfile GHSA feed."
+                      : "Сверка JSON-ответа API с белым списком контракта и тестового lockfile-фида с GHSA."}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-[#FFB45B]/35 bg-[#0D1321] p-4">
                   <MousePointerClick className="h-5 w-5 text-[#FFB45B]" />
                   <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    2. Логика сайта
+                    {isEn ? "2. Form Logic" : "2. Логика сайта"}
                   </h2>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
-                    Playwright отправляет форму, видит успех и проверяет изолированное хранилище (0 vs 1).
+                    {isEn
+                      ? "Playwright submits the stand form, sees green UI confirmation, and reads isolated storage (0 vs 1)."
+                      : "Запись Playwright-прогона: форма показывает успех, а изолированное хранилище проверяет 0 vs 1 запись."}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
                   <Lock className="h-5 w-5 text-[#FFB45B]" />
                   <h2 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    3. Параметры сайта
+                    {isEn ? "3. HTTP Parameters" : "3. Параметры сайта"}
                   </h2>
                   <p className="mt-1 text-xs text-[#B5B1A7]">
-                    Живой HTTP-разбор Set-Cookie, CSP и X-Content-Type-Options до и после фиксов.
+                    {isEn
+                      ? "Live HTTP check on the stand routes for stand_session cookie flags, CSP directives, and nosniff."
+                      : "Живой запрос к стенду: атрибуты stand_session (с маскировкой значений), директивы CSP и nosniff."}
                   </p>
                 </div>
               </div>
@@ -274,54 +436,62 @@ export function AuditorApp({
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={handleStartDemo}
+                  onClick={handleStartAction1}
                   data-testid="start-demo-audit-btn"
                   className="auditor-ui-transition inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#FFB45B] px-6 py-3 text-sm font-bold text-[#101625] shadow-lg hover:bg-[#ffc37a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B]"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  <span>Проверить демо-сайт</span>
+                  <span>
+                    {isEn
+                      ? "Step 1: Inspect UI confirmation with 0 saved leads"
+                      : "1. Показать сбой: UI подтвердил при 0 записях"}
+                  </span>
                 </button>
-                <span className="font-mono text-xs text-[#8E8B82]">
-                  Без регистрации · открывает отчёт по /stand/original и /stand/fixed
-                </span>
               </div>
             </div>
           </section>
         ) : (
           /* Interactive Report View */
           <div className="space-y-6">
-            {/* Top Report Bar: Status Disclosure + Version Switcher + Summary Counters */}
+            {/* Top Report Bar: Clear Data-Source Disclosure + Action #2 Switcher + 4 Statuses */}
             <section className="rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5">
               <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#FFB45B]">
-                      Запись тестового прогона
+                      {isEn ? "Logic: Recorded Playwright run" : "Логика: Запись тестового прогона"}
                     </span>
                     {currentLive.status === "live" && (
                       <span
                         data-testid="live-audit-status-badge"
                         className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300"
                       >
-                        API и параметры проверены live сейчас
+                        {isEn
+                          ? "API & HTTP verified live on test stand"
+                          : "API и параметры проверены live сейчас"}
                       </span>
                     )}
                     {currentLive.status === "loading" && (
                       <span className="rounded-full border border-sky-400/35 bg-sky-400/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-sky-300">
-                        Выполняется live-запрос API и HTTP...
+                        {isEn ? "Checking live stand..." : "Выполняется живой запрос к стенду..."}
                       </span>
                     )}
                     {currentLive.status === "error" && (
                       <span className="rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-rose-300">
-                        Live-запрос не удался · Запись прогона
+                        {isEn ? "Live check failed · Showing recorded data" : "Живой запрос не удался · Показана запись"}
                       </span>
                     )}
                     <span className="font-mono text-[11px] text-[#8E8B82]">
-                      Версия стенда: <strong className="text-[#F4F0E8]">{version}</strong>
+                      {isEn ? "Test stand:" : "Тестовый стенд:"}{" "}
+                      <strong className="text-[#F4F0E8]">Kaspian Flow ({version})</strong>
                     </span>
                   </div>
                   <h1 className="font-display text-2xl font-bold text-[#F4F0E8] sm:text-3xl">
-                    {baseReport.runLabel}
+                    {isEn
+                      ? isFixed
+                        ? "Fixed stand version (after fixes)"
+                        : "Original stand version (before fixes)"
+                      : baseReport.runLabel}
                   </h1>
                 </div>
 
@@ -339,11 +509,19 @@ export function AuditorApp({
                     {isFixed ? (
                       <>
                         <RotateCcw className="h-3.5 w-3.5 text-[#FFB45B]" />
-                        <span>Вернуть исходную версию</span>
+                        <span>
+                          {isEn
+                            ? "Back to original (0 saved)"
+                            : "Вернуться к исходной (0 записей)"}
+                        </span>
                       </>
                     ) : (
                       <>
-                        <span>Проверить исправленную версию</span>
+                        <span>
+                          {isEn
+                            ? "Step 2: Switch to fixed (1 saved)"
+                            : "2. Переключить на исправленную (1 запись)"}
+                        </span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </>
                     )}
@@ -351,16 +529,18 @@ export function AuditorApp({
 
                   <button
                     type="button"
-                    onClick={() => setReportStarted(false)}
+                    onClick={() => {
+                      setReportStarted(false);
+                      syncUrl({ lang, demo: false, tab: activeTab, version });
+                    }}
                     className="auditor-ui-transition inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#0D1321] px-3 py-2 text-xs text-[#B5B1A7] hover:text-[#F4F0E8]"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>Обзор</span>
+                    <span>{isEn ? "Overview" : "Обзор"}</span>
                   </button>
                 </div>
               </div>
 
-              {/* Explicit Live Request Failure Disclosure */}
               {currentLive.status === "error" && (
                 <div
                   data-testid="live-audit-error-banner"
@@ -369,11 +549,13 @@ export function AuditorApp({
                 >
                   <div>
                     <strong className="font-semibold text-rose-100">
-                      Live-запрос аудитора не удался:{" "}
+                      {isEn ? "Live stand check failed: " : "Живой запрос аудитора не удался: "}
                     </strong>
-                    <span>{currentLive.error || "не удалось связаться с /api/audit/live"}. </span>
+                    <span>{currentLive.error}. </span>
                     <span className="text-rose-200/85">
-                      Ниже показан сохранённый отчёт с пометкой «Запись прогона».
+                      {isEn
+                        ? "Fallback values below are explicitly marked as recorded data."
+                        : "Ниже показаны записанные данные с пометкой «Запись Playwright-прогона»."}
                     </span>
                   </div>
                   <button
@@ -381,7 +563,7 @@ export function AuditorApp({
                     onClick={() => void syncLiveChecks(version)}
                     className="shrink-0 rounded-lg border border-rose-300/40 bg-[#0D1321] px-3 py-1 font-mono text-[11px] font-semibold text-rose-200 hover:border-rose-200"
                   >
-                    Повторить live
+                    {isEn ? "Retry live" : "Повторить live"}
                   </button>
                 </div>
               )}
@@ -389,7 +571,9 @@ export function AuditorApp({
               {/* Explicit 4-Status Metrics Bar */}
               <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#F4F0E8]/10 pt-4 sm:grid-cols-4">
                 <div className="rounded-xl border border-emerald-500/25 bg-[#0D1321] px-3.5 py-2.5">
-                  <p className="font-mono text-[10px] uppercase text-emerald-300">Прошло</p>
+                  <p className="font-mono text-[10px] uppercase text-emerald-300">
+                    {AUDITOR_STATUS_LABELS[lang].passed}
+                  </p>
                   <p
                     data-testid="count-passed"
                     className="mt-0.5 font-display text-2xl font-bold tabular-nums text-emerald-400"
@@ -399,7 +583,7 @@ export function AuditorApp({
                 </div>
                 <div className="rounded-xl border border-[#FFB45B]/30 bg-[#0D1321] px-3.5 py-2.5">
                   <p className="font-mono text-[10px] uppercase text-[#FFB45B]">
-                    Подтверждена проблема
+                    {AUDITOR_STATUS_LABELS[lang].confirmed_issue}
                   </p>
                   <p
                     data-testid="count-confirmed"
@@ -409,14 +593,16 @@ export function AuditorApp({
                   </p>
                 </div>
                 <div className="rounded-xl border border-sky-400/25 bg-[#0D1321] px-3.5 py-2.5">
-                  <p className="font-mono text-[10px] uppercase text-sky-300">Требует проверки</p>
+                  <p className="font-mono text-[10px] uppercase text-sky-300">
+                    {AUDITOR_STATUS_LABELS[lang].needs_review}
+                  </p>
                   <p className="mt-0.5 font-display text-2xl font-bold tabular-nums text-sky-300">
                     {summary.needs_review}
                   </p>
                 </div>
                 <div className="rounded-xl border border-rose-400/25 bg-[#0D1321] px-3.5 py-2.5">
                   <p className="font-mono text-[10px] uppercase text-rose-300">
-                    Проверка не завершилась
+                    {AUDITOR_STATUS_LABELS[lang].inconclusive}
                   </p>
                   <p className="mt-0.5 font-display text-2xl font-bold tabular-nums text-rose-300">
                     {summary.inconclusive}
@@ -428,14 +614,14 @@ export function AuditorApp({
             {/* Three Report Tabs */}
             <div
               role="tablist"
-              aria-label="Разделы аудита перед релизом"
+              aria-label={isEn ? "Pre-release audit sections" : "Разделы аудита перед релизом"}
               className="flex flex-wrap gap-2 rounded-2xl border border-[#F4F0E8]/12 bg-[#151D30] p-1.5"
             >
               {(
                 [
-                  { id: "logic", label: "Логика" },
-                  { id: "security", label: "Уязвимости" },
-                  { id: "params", label: "Параметры" },
+                  { id: "logic", label: isEn ? "Logic" : "Логика" },
+                  { id: "security", label: isEn ? "Vulnerabilities" : "Уязвимости" },
+                  { id: "params", label: isEn ? "Parameters" : "Параметры" },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;
@@ -445,7 +631,7 @@ export function AuditorApp({
                     type="button"
                     role="tab"
                     aria-selected={selected}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => handleSelectTab(tab.id)}
                     className={`auditor-ui-transition inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B] ${
                       selected
                         ? "bg-[#FFB45B] text-[#101625] shadow-sm"
@@ -474,14 +660,13 @@ export function AuditorApp({
                     <div className="relative aspect-[16/10] w-full">
                       <Image
                         src={logicCheck.evidence.screenshotSrc || `/reports/${version}-stand.png`}
-                        alt={`Скриншот стенда ${version} после отправки заявки`}
+                        alt={`Kaspian Flow ${version} screenshot`}
                         width={1280}
                         height={800}
                         className="h-full w-full object-cover"
                         priority
                       />
 
-                      {/* Highlight Zone Around [data-stand-banner='submitted'] */}
                       <div
                         style={{
                           left: `${pinBox.leftPct}%`,
@@ -496,16 +681,12 @@ export function AuditorApp({
                         }`}
                       />
 
-                      {/* Amber Pin Above Confirmation Banner */}
                       <button
                         type="button"
                         onClick={() => setPinExpanded((v) => !v)}
                         aria-expanded={pinExpanded}
-                        style={{
-                          left: `${pinBox.leftPct}%`,
-                          top: `${pinBox.topPct}%`,
-                        }}
-                        className="auditor-ui-transition absolute z-20 inline-flex min-h-[34px] translate-x-2 -translate-y-[115%] items-center gap-1.5 rounded-full border border-[#FFB45B]/80 bg-[#0D1321]/95 px-3 py-1 text-xs font-bold text-[#F4F0E8] shadow-xl hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FFB45B]"
+                        style={{ left: `${pinBox.leftPct}%`, top: `${pinBox.topPct}%` }}
+                        className="auditor-ui-transition absolute z-20 inline-flex min-h-[34px] translate-x-2 -translate-y-[115%] items-center gap-1.5 rounded-full border border-[#FFB45B]/80 bg-[#0D1321]/95 px-3 py-1 text-xs font-bold text-[#F4F0E8] shadow-xl hover:scale-105"
                       >
                         <span
                           className={`inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[11px] font-extrabold ${
@@ -519,7 +700,6 @@ export function AuditorApp({
                         <span>Заявка отправлена</span>
                       </button>
 
-                      {/* Leader Line -> Result Card on Bottom-Left (Keeps Form 100% Clear) */}
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 100 100"
@@ -541,24 +721,26 @@ export function AuditorApp({
                         />
                       </svg>
 
-                      {/* Floating Card: Ожидали 1 заявку · Сохранено 0 / 1 */}
-                      <div className="absolute bottom-4 left-4 z-20 w-[44%] min-w-[320px] rounded-xl border border-[#FFB45B]/55 bg-[#0D1321]/95 p-4 text-[#F4F0E8] shadow-2xl backdrop-blur-md">
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusBadge status={logicCheck.status} />
+                      <div className="absolute bottom-4 left-4 z-20 w-[44%] min-w-[330px] space-y-2 rounded-xl border border-[#FFB45B]/55 bg-[#0D1321]/95 p-4 text-[#F4F0E8] shadow-2xl backdrop-blur-md">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <StatusBadge status={logicCheck.status} lang={lang} />
                           <span className="font-mono text-[10.5px] text-[#8E8B82]">
                             {logicCheck.evidence.route}
                           </span>
                         </div>
                         <p
                           data-testid="logic-headline-desktop"
-                          className="mt-2 font-display text-lg font-bold text-[#F4F0E8]"
+                          className="font-display text-lg font-bold text-[#F4F0E8]"
                         >
                           {logicCheck.actual}
                         </p>
-                        <p className="mt-1 text-xs leading-relaxed text-[#D8D3C9]">
-                          {logicCheck.impact}
-                        </p>
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <p className="text-xs leading-relaxed text-[#D8D3C9]">{logicCheck.impact}</p>
+                        <SourceAndTimeMeta
+                          item={logicCheck}
+                          lang={lang}
+                          fallbackGeneratedAt={baseReport.generatedAt}
+                        />
+                        <div className="pt-1">
                           <button
                             type="button"
                             onClick={handleToggleVersion}
@@ -566,8 +748,12 @@ export function AuditorApp({
                           >
                             <span>
                               {isFixed
-                                ? "Вернуть исходную версию"
-                                : "Проверить исправленную версию"}
+                                ? isEn
+                                  ? "Back to original (0)"
+                                  : "Вернуться к исходной (0)"
+                                : isEn
+                                  ? "Check fixed version (1)"
+                                  : "Проверить исправленную (1)"}
                             </span>
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
@@ -583,7 +769,7 @@ export function AuditorApp({
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 text-xs">
                       <span className="font-display font-bold">Kaspian Flow ({version})</span>
                       <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px]">
-                        Запись тестового прогона
+                        {isEn ? "Recorded run" : "Запись тестового прогона"}
                       </span>
                     </div>
                     <div className="mt-3 space-y-2.5">
@@ -591,39 +777,48 @@ export function AuditorApp({
                         <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
                         <span>Заявка отправлена</span>
                       </div>
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                        <p>Имя: Алия Серикова</p>
-                        <p>Email: demo@kaspianflow.example</p>
-                      </div>
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-[#FFB45B]/50 bg-[#151D30] p-4">
-                    <StatusBadge status={logicCheck.status} />
+                  <div className="space-y-2 rounded-2xl border border-[#FFB45B]/50 bg-[#151D30] p-4">
+                    <StatusBadge status={logicCheck.status} lang={lang} />
                     <p
                       data-testid="logic-headline-mobile"
-                      className="mt-2 font-display text-lg font-bold text-[#F4F0E8]"
+                      className="font-display text-lg font-bold text-[#F4F0E8]"
                     >
                       {logicCheck.actual}
                     </p>
-                    <p className="mt-1 text-xs text-[#D8D3C9]">{logicCheck.impact}</p>
+                    <p className="text-xs text-[#D8D3C9]">{logicCheck.impact}</p>
+                    <SourceAndTimeMeta
+                      item={logicCheck}
+                      lang={lang}
+                      fallbackGeneratedAt={baseReport.generatedAt}
+                    />
                     <button
                       type="button"
                       onClick={handleToggleVersion}
-                      className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#FFB45B] px-4 py-2 text-xs font-bold text-[#101625]"
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#FFB45B] px-4 py-2 text-xs font-bold text-[#101625]"
                     >
                       <span>
-                        {isFixed ? "Вернуть исходную версию" : "Проверить исправленную версию"}
+                        {isFixed
+                          ? isEn
+                            ? "Back to original (0)"
+                            : "Вернуться к исходной (0)"
+                          : isEn
+                            ? "Check fixed version (1)"
+                            : "Проверить исправленную (1)"}
                       </span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
 
-                {/* Explicit Sequence Under Card + Safe Storage Proof */}
+                {/* Sequence + Safe Fix */}
                 <div className="rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5">
                   <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#FFB45B]">
-                    Форма отправлена → сайт показал успех → серверная запись проверена
+                    {isEn
+                      ? "Submit → UI Response → Isolated Storage Check"
+                      : "Отправка → Ответ UI → Проверка хранилища"}
                   </p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-3">
                     {(logicCheck.evidence.traceSteps ?? []).map((step, i) => (
@@ -632,7 +827,7 @@ export function AuditorApp({
                         className="rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3 text-xs"
                       >
                         <span className="font-mono text-[10px] font-bold text-[#FFB45B]">
-                          ШАГ 0{i + 1}
+                          {isEn ? `STEP 0${i + 1}` : `ШАГ 0${i + 1}`}
                         </span>
                         <p className="mt-1 leading-relaxed text-[#E3DFD6]">{step}</p>
                       </div>
@@ -640,18 +835,25 @@ export function AuditorApp({
                   </div>
                   <div className="mt-3 flex flex-col justify-between gap-2 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3 text-xs sm:flex-row sm:items-center">
                     <div>
-                      <span className="font-semibold text-[#F4F0E8]">Предлагаемая правка: </span>
-                      <span className="text-[#B5B1A7]">{logicCheck.suggestedFix}</span>
+                      <span className="font-semibold text-[#F4F0E8]">
+                        {isEn ? "Expected: " : "Ожидалось: "}
+                      </span>
+                      <span className="text-[#B5B1A7]">{logicCheck.expected}</span>
+                      <span className="mx-2 text-[#F4F0E8]/20">|</span>
+                      <span className="font-semibold text-emerald-300">
+                        {isEn ? "Fix: " : "Правка: "}
+                      </span>
+                      <span className="text-[#D8D3C9]">{logicCheck.suggestedFix}</span>
                     </div>
                     <span className="shrink-0 font-mono text-[11px] text-[#FFB45B]">
-                      storage.leads.length === {logicCheck.evidence.storageResult?.actualCount}
+                      leads: {logicCheck.evidence.storageResult?.actualCount ?? "err"}
                     </span>
                   </div>
                 </div>
               </section>
             )}
 
-            {/* TAB 2: SECURITY (SOURCE API + LOCKFILE ADVISORY) */}
+            {/* TAB 2: SECURITY */}
             {activeTab === "security" && (
               <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 <div className="min-w-0 space-y-2.5 lg:col-span-5">
@@ -662,22 +864,27 @@ export function AuditorApp({
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedSecurityId(item.id)}
-                        className={`auditor-ui-transition w-full min-w-0 rounded-2xl border p-4 text-left ${
+                        className={`auditor-ui-transition w-full min-w-0 space-y-2 rounded-2xl border p-4 text-left ${
                           active
                             ? "border-[#FFB45B] bg-[#151D30]"
                             : "border-[#F4F0E8]/12 bg-[#151D30]/60 hover:border-[#F4F0E8]/30"
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <StatusBadge status={item.status} />
+                          <StatusBadge status={item.status} lang={lang} />
                           <span className="min-w-0 break-all font-mono text-[10px] text-[#8E8B82]">
                             {item.evidence.filePath}
                           </span>
                         </div>
-                        <p className="mt-2 break-words font-display text-sm font-bold text-[#F4F0E8]">
+                        <p className="break-words font-display text-sm font-bold text-[#F4F0E8]">
                           {item.title}
                         </p>
-                        <p className="mt-1 break-words text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <p className="break-words text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <SourceAndTimeMeta
+                          item={item}
+                          lang={lang}
+                          fallbackGeneratedAt={baseReport.generatedAt}
+                        />
                       </button>
                     );
                   })}
@@ -686,7 +893,7 @@ export function AuditorApp({
                 {selectedSecurity && (
                   <div className="min-w-0 space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5 lg:col-span-7">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge status={selectedSecurity.status} />
+                      <StatusBadge status={selectedSecurity.status} lang={lang} />
                       <span className="min-w-0 break-all font-mono text-xs text-[#FFB45B]">
                         {selectedSecurity.evidence.filePath}
                         {selectedSecurity.evidence.lineRange
@@ -695,13 +902,23 @@ export function AuditorApp({
                       </span>
                     </div>
 
+                    <SourceAndTimeMeta
+                      item={selectedSecurity}
+                      lang={lang}
+                      fallbackGeneratedAt={baseReport.generatedAt}
+                    />
+
                     <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                       <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
-                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Ожидалось</p>
+                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">
+                          {isEn ? "Expected" : "Ожидалось"}
+                        </p>
                         <p className="mt-1 break-words text-[#E3DFD6]">{selectedSecurity.expected}</p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
-                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Фактически</p>
+                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">
+                          {isEn ? "Actual" : "Фактически"}
+                        </p>
                         <p className="mt-1 break-words text-[#F4F0E8]">{selectedSecurity.actual}</p>
                       </div>
                     </div>
@@ -709,7 +926,7 @@ export function AuditorApp({
                     {selectedSecurity.evidence.codeSnippet && (
                       <div className="min-w-0">
                         <p className="mb-1.5 font-mono text-[10px] uppercase text-[#8E8B82]">
-                          Фрагмент кода / lockfile-фида
+                          {isEn ? "Redacted source / fixture slice" : "Фрагмент кода / lockfile-фида (значения скрыты)"}
                         </p>
                         <pre className="max-w-full overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] leading-relaxed text-[#E3DFD6]">
                           {selectedSecurity.evidence.codeSnippet}
@@ -719,13 +936,13 @@ export function AuditorApp({
 
                     <div className="space-y-2 break-words text-xs">
                       <p className="text-[#D8D3C9]">
-                        <strong className="text-[#F4F0E8]">Чем грозит: </strong>
+                        <strong className="text-[#F4F0E8]">{isEn ? "Impact: " : "Чем грозит: "}</strong>
                         {selectedSecurity.impact}
                       </p>
                       <p className="flex items-start gap-1.5 text-emerald-300">
                         <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>
-                          <strong>Точная правка: </strong>
+                          <strong>{isEn ? "Fix: " : "Точная правка: "}</strong>
                           {selectedSecurity.suggestedFix}
                         </span>
                       </p>
@@ -736,7 +953,7 @@ export function AuditorApp({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 break-all font-mono text-[#FFB45B] hover:underline"
                         >
-                          <span>Бюллетень: {selectedSecurity.evidence.advisoryId}</span>
+                          <span>Advisory: {selectedSecurity.evidence.advisoryId}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" />
                         </a>
                       )}
@@ -746,7 +963,7 @@ export function AuditorApp({
               </section>
             )}
 
-            {/* TAB 3: SITE PARAMETERS (HTTP HEADERS & COOKIES) */}
+            {/* TAB 3: SITE PARAMETERS */}
             {activeTab === "params" && (
               <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 <div className="min-w-0 space-y-2.5 lg:col-span-5">
@@ -757,22 +974,27 @@ export function AuditorApp({
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedParamId(item.id)}
-                        className={`auditor-ui-transition w-full min-w-0 rounded-2xl border p-4 text-left ${
+                        className={`auditor-ui-transition w-full min-w-0 space-y-2 rounded-2xl border p-4 text-left ${
                           active
                             ? "border-[#FFB45B] bg-[#151D30]"
                             : "border-[#F4F0E8]/12 bg-[#151D30]/60 hover:border-[#F4F0E8]/30"
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <StatusBadge status={item.status} />
+                          <StatusBadge status={item.status} lang={lang} />
                           <span className="min-w-0 break-all font-mono text-[10px] text-[#8E8B82]">
                             {item.evidence.route}
                           </span>
                         </div>
-                        <p className="mt-2 break-words font-display text-sm font-bold text-[#F4F0E8]">
+                        <p className="break-words font-display text-sm font-bold text-[#F4F0E8]">
                           {item.title}
                         </p>
-                        <p className="mt-1 break-words text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <p className="break-words text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <SourceAndTimeMeta
+                          item={item}
+                          lang={lang}
+                          fallbackGeneratedAt={baseReport.generatedAt}
+                        />
                       </button>
                     );
                   })}
@@ -781,19 +1003,30 @@ export function AuditorApp({
                 {selectedParam && (
                   <div className="min-w-0 space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5 lg:col-span-7">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge status={selectedParam.status} />
+                      <StatusBadge status={selectedParam.status} lang={lang} />
                       <span className="min-w-0 break-all font-mono text-xs text-[#FFB45B]">
-                        Маршрут: {selectedParam.evidence.route}
+                        {isEn ? "Route: " : "Маршрут: "}
+                        {selectedParam.evidence.route}
                       </span>
                     </div>
 
+                    <SourceAndTimeMeta
+                      item={selectedParam}
+                      lang={lang}
+                      fallbackGeneratedAt={baseReport.generatedAt}
+                    />
+
                     <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                       <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
-                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Ожидалось</p>
+                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">
+                          {isEn ? "Expected" : "Ожидалось"}
+                        </p>
                         <p className="mt-1 break-words text-[#E3DFD6]">{selectedParam.expected}</p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
-                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Фактически</p>
+                        <p className="font-mono text-[10px] uppercase text-[#8E8B82]">
+                          {isEn ? "Actual" : "Фактически"}
+                        </p>
                         <p className="mt-1 break-words text-[#F4F0E8]">{selectedParam.actual}</p>
                       </div>
                     </div>
@@ -801,7 +1034,9 @@ export function AuditorApp({
                     {selectedParam.evidence.headerSnippet && (
                       <div className="min-w-0">
                         <p className="mb-1.5 font-mono text-[10px] uppercase text-[#8E8B82]">
-                          Безопасный срез HTTP-заголовка ответа сервера
+                          {isEn
+                            ? "Redacted HTTP response header slice"
+                            : "Безопасный срез HTTP-заголовка (значения cookie скрыты)"}
                         </p>
                         <pre className="max-w-full overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] text-[#E3DFD6]">
                           {selectedParam.evidence.headerSnippet}
@@ -811,13 +1046,15 @@ export function AuditorApp({
 
                     <div className="space-y-2 text-xs">
                       <p className="text-[#D8D3C9]">
-                        <strong className="text-[#F4F0E8]">Объяснение: </strong>
+                        <strong className="text-[#F4F0E8]">
+                          {isEn ? "Why it matters: " : "Объяснение: "}
+                        </strong>
                         {selectedParam.impact}
                       </p>
                       <p className="flex items-start gap-1.5 text-emerald-300">
                         <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>
-                          <strong>Что поправить: </strong>
+                          <strong>{isEn ? "Suggested fix: " : "Что поправить: "}</strong>
                           {selectedParam.suggestedFix}
                         </span>
                       </p>
@@ -832,9 +1069,11 @@ export function AuditorApp({
               <div className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-[#FFB45B]" />
                 <span>
-                  Полный прогон с Playwright и изолированным хранилищем:{" "}
+                  {isEn
+                    ? "Local isolated Playwright run & reset: "
+                    : "Полный прогон с Playwright и изолированным хранилищем: "}
                   <code className="rounded bg-[#0D1321] px-1.5 py-0.5 font-mono text-[#FFB45B]">
-                    npm run audit:run
+                    ALLOW_STAND_RESET=1 npm run audit:run
                   </code>
                 </span>
               </div>
@@ -844,7 +1083,7 @@ export function AuditorApp({
                 rel="noopener noreferrer"
                 className="font-mono text-[#FFB45B] hover:underline"
               >
-                Открыть живой стенд /stand/{version} ↗
+                {isEn ? `Open live stand /stand/${version} ↗` : `Открыть живой стенд /stand/${version} ↗`}
               </a>
             </section>
           </div>

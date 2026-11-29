@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 export function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, searchParams } = request.nextUrl;
 
   if (pathname.startsWith("/stand/original") || pathname.startsWith("/api/stand/original")) {
     const res = NextResponse.next();
@@ -26,9 +26,12 @@ export function middleware(request: NextRequest) {
     return res;
   }
 
-  return NextResponse.next();
+  const reqHeaders = new Headers(request.headers);
+  const rawLang = searchParams.get("lang");
+  reqHeaders.set("x-auditor-lang", rawLang === "en" ? "en" : "ru");
+  return NextResponse.next({ request: { headers: reqHeaders } });
 }
 
 export const config = {
-  matcher: ["/stand/:path*", "/api/stand/:path*"],
+  matcher: ["/", "/stand/:path*", "/api/stand/:path*"],
 };
