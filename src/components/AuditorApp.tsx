@@ -296,7 +296,7 @@ export function AuditorApp({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#FFB45B]">
-                      Логика (Playwright): запись прогона
+                      Запись тестового прогона
                     </span>
                     {currentLive.status === "live" && (
                       <span
@@ -313,7 +313,7 @@ export function AuditorApp({
                     )}
                     {currentLive.status === "error" && (
                       <span className="rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-rose-300">
-                        Live-запрос не удался · показана запись прогона
+                        Live-запрос не удался · Запись прогона
                       </span>
                     )}
                     <span className="font-mono text-[11px] text-[#8E8B82]">
@@ -433,21 +433,9 @@ export function AuditorApp({
             >
               {(
                 [
-                  { id: "logic", label: "Логика · Запись прогона" },
-                  {
-                    id: "security",
-                    label:
-                      currentLive.status === "live"
-                        ? "Уязвимости · Live"
-                        : "Уязвимости · Запись прогона",
-                  },
-                  {
-                    id: "params",
-                    label:
-                      currentLive.status === "live"
-                        ? "Параметры · Live"
-                        : "Параметры · Запись прогона",
-                  },
+                  { id: "logic", label: "Логика" },
+                  { id: "security", label: "Уязвимости" },
+                  { id: "params", label: "Параметры" },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;
@@ -595,7 +583,7 @@ export function AuditorApp({
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 text-xs">
                       <span className="font-display font-bold">Kaspian Flow ({version})</span>
                       <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px]">
-                        Запись прогона
+                        Запись тестового прогона
                       </span>
                     </div>
                     <div className="mt-3 space-y-2.5">
@@ -665,8 +653,8 @@ export function AuditorApp({
 
             {/* TAB 2: SECURITY (SOURCE API + LOCKFILE ADVISORY) */}
             {activeTab === "security" && (
-              <section className="grid gap-4 lg:grid-cols-12">
-                <div className="space-y-2.5 lg:col-span-5">
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="min-w-0 space-y-2.5 lg:col-span-5">
                   {securityChecks.map((item) => {
                     const active = selectedSecurity?.id === item.id;
                     return (
@@ -674,32 +662,32 @@ export function AuditorApp({
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedSecurityId(item.id)}
-                        className={`auditor-ui-transition w-full rounded-2xl border p-4 text-left ${
+                        className={`auditor-ui-transition w-full min-w-0 rounded-2xl border p-4 text-left ${
                           active
                             ? "border-[#FFB45B] bg-[#151D30]"
                             : "border-[#F4F0E8]/12 bg-[#151D30]/60 hover:border-[#F4F0E8]/30"
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <StatusBadge status={item.status} />
-                          <span className="font-mono text-[10px] text-[#8E8B82]">
+                          <span className="min-w-0 break-all font-mono text-[10px] text-[#8E8B82]">
                             {item.evidence.filePath}
                           </span>
                         </div>
-                        <p className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
+                        <p className="mt-2 break-words font-display text-sm font-bold text-[#F4F0E8]">
                           {item.title}
                         </p>
-                        <p className="mt-1 text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <p className="mt-1 break-words text-xs text-[#B5B1A7]">{item.actual}</p>
                       </button>
                     );
                   })}
                 </div>
 
                 {selectedSecurity && (
-                  <div className="space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-5 lg:col-span-7">
+                  <div className="min-w-0 space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5 lg:col-span-7">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusBadge status={selectedSecurity.status} />
-                      <span className="font-mono text-xs text-[#FFB45B]">
+                      <span className="min-w-0 break-all font-mono text-xs text-[#FFB45B]">
                         {selectedSecurity.evidence.filePath}
                         {selectedSecurity.evidence.lineRange
                           ? `:${selectedSecurity.evidence.lineRange}`
@@ -707,29 +695,29 @@ export function AuditorApp({
                       </span>
                     </div>
 
-                    <div className="grid gap-3 text-xs sm:grid-cols-2">
-                      <div className="rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
+                    <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                      <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
                         <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Ожидалось</p>
-                        <p className="mt-1 text-[#E3DFD6]">{selectedSecurity.expected}</p>
+                        <p className="mt-1 break-words text-[#E3DFD6]">{selectedSecurity.expected}</p>
                       </div>
-                      <div className="rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
+                      <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
                         <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Фактически</p>
-                        <p className="mt-1 text-[#F4F0E8]">{selectedSecurity.actual}</p>
+                        <p className="mt-1 break-words text-[#F4F0E8]">{selectedSecurity.actual}</p>
                       </div>
                     </div>
 
                     {selectedSecurity.evidence.codeSnippet && (
-                      <div>
+                      <div className="min-w-0">
                         <p className="mb-1.5 font-mono text-[10px] uppercase text-[#8E8B82]">
                           Фрагмент кода / lockfile-фида
                         </p>
-                        <pre className="overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] leading-relaxed text-[#E3DFD6]">
+                        <pre className="max-w-full overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] leading-relaxed text-[#E3DFD6]">
                           {selectedSecurity.evidence.codeSnippet}
                         </pre>
                       </div>
                     )}
 
-                    <div className="space-y-2 text-xs">
+                    <div className="space-y-2 break-words text-xs">
                       <p className="text-[#D8D3C9]">
                         <strong className="text-[#F4F0E8]">Чем грозит: </strong>
                         {selectedSecurity.impact}
@@ -746,10 +734,10 @@ export function AuditorApp({
                           href={selectedSecurity.evidence.advisoryUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-[#FFB45B] hover:underline"
+                          className="inline-flex items-center gap-1 break-all font-mono text-[#FFB45B] hover:underline"
                         >
                           <span>Бюллетень: {selectedSecurity.evidence.advisoryId}</span>
-                          <ExternalLink className="h-3 w-3" />
+                          <ExternalLink className="h-3 w-3 shrink-0" />
                         </a>
                       )}
                     </div>
@@ -760,8 +748,8 @@ export function AuditorApp({
 
             {/* TAB 3: SITE PARAMETERS (HTTP HEADERS & COOKIES) */}
             {activeTab === "params" && (
-              <section className="grid gap-4 lg:grid-cols-12">
-                <div className="space-y-2.5 lg:col-span-5">
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="min-w-0 space-y-2.5 lg:col-span-5">
                   {paramChecks.map((item) => {
                     const active = selectedParam?.id === item.id;
                     return (
@@ -769,53 +757,53 @@ export function AuditorApp({
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedParamId(item.id)}
-                        className={`auditor-ui-transition w-full rounded-2xl border p-4 text-left ${
+                        className={`auditor-ui-transition w-full min-w-0 rounded-2xl border p-4 text-left ${
                           active
                             ? "border-[#FFB45B] bg-[#151D30]"
                             : "border-[#F4F0E8]/12 bg-[#151D30]/60 hover:border-[#F4F0E8]/30"
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <StatusBadge status={item.status} />
-                          <span className="font-mono text-[10px] text-[#8E8B82]">
+                          <span className="min-w-0 break-all font-mono text-[10px] text-[#8E8B82]">
                             {item.evidence.route}
                           </span>
                         </div>
-                        <p className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
+                        <p className="mt-2 break-words font-display text-sm font-bold text-[#F4F0E8]">
                           {item.title}
                         </p>
-                        <p className="mt-1 text-xs text-[#B5B1A7]">{item.actual}</p>
+                        <p className="mt-1 break-words text-xs text-[#B5B1A7]">{item.actual}</p>
                       </button>
                     );
                   })}
                 </div>
 
                 {selectedParam && (
-                  <div className="space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-5 lg:col-span-7">
+                  <div className="min-w-0 space-y-4 rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5 lg:col-span-7">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusBadge status={selectedParam.status} />
-                      <span className="font-mono text-xs text-[#FFB45B]">
+                      <span className="min-w-0 break-all font-mono text-xs text-[#FFB45B]">
                         Маршрут: {selectedParam.evidence.route}
                       </span>
                     </div>
 
-                    <div className="grid gap-3 text-xs sm:grid-cols-2">
-                      <div className="rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
+                    <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                      <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
                         <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Ожидалось</p>
-                        <p className="mt-1 text-[#E3DFD6]">{selectedParam.expected}</p>
+                        <p className="mt-1 break-words text-[#E3DFD6]">{selectedParam.expected}</p>
                       </div>
-                      <div className="rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
+                      <div className="min-w-0 rounded-xl border border-[#F4F0E8]/10 bg-[#0D1321] p-3">
                         <p className="font-mono text-[10px] uppercase text-[#8E8B82]">Фактически</p>
-                        <p className="mt-1 text-[#F4F0E8]">{selectedParam.actual}</p>
+                        <p className="mt-1 break-words text-[#F4F0E8]">{selectedParam.actual}</p>
                       </div>
                     </div>
 
                     {selectedParam.evidence.headerSnippet && (
-                      <div>
+                      <div className="min-w-0">
                         <p className="mb-1.5 font-mono text-[10px] uppercase text-[#8E8B82]">
                           Безопасный срез HTTP-заголовка ответа сервера
                         </p>
-                        <pre className="overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] text-[#E3DFD6]">
+                        <pre className="max-w-full overflow-x-auto rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] p-3.5 font-mono text-[11px] text-[#E3DFD6]">
                           {selectedParam.evidence.headerSnippet}
                         </pre>
                       </div>
