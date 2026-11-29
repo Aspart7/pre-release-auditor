@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { StandVersion } from "@/lib/public-contract";
-import { checkDependencyLockfile, checkSourceApiContract } from "@/lib/audit/check-source";
+import { checkDependencyLockfile, checkLiveApiContract } from "@/lib/audit/check-source";
 import { checkLiveHttpParameters } from "@/lib/audit/check-http";
 
 export async function GET(request: Request) {
@@ -10,8 +10,8 @@ export async function GET(request: Request) {
     const version: StandVersion = rawVersion === "fixed" ? "fixed" : "original";
     const origin = `${url.protocol}//${url.host}`;
 
-    const [sourceApi, depLock, httpParams] = await Promise.all([
-      Promise.resolve(checkSourceApiContract(version)),
+    const [liveApi, depLock, httpParams] = await Promise.all([
+      checkLiveApiContract(origin, version),
       Promise.resolve(checkDependencyLockfile(version)),
       checkLiveHttpParameters(origin, version),
     ]);
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       ok: true,
       version,
       checkedAt: new Date().toISOString(),
-      checks: [sourceApi, depLock, ...httpParams],
+      checks: [liveApi, depLock, ...httpParams],
     });
   } catch (err) {
     return NextResponse.json(

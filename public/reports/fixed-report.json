@@ -1,7 +1,7 @@
 {
   "version": "fixed",
   "runLabel": "Исправленная версия (после фиксов)",
-  "generatedAt": "2026-11-29T12:15:14.754Z",
+  "generatedAt": "2026-11-29T12:56:08.798Z",
   "targetUrl": "http://127.0.0.1:3210/stand/fixed",
   "executionMode": "playwright_live_run",
   "summary": {
@@ -48,9 +48,9 @@
       "title": "Контракт публичного API (/profile): соответствие белому списку",
       "status": "passed",
       "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
-      "actual": "Возвращаются строго id, companyName, plan, contactEmail, createdAt",
+      "actual": "JSON-ответ содержит строго разрешённые поля: id, companyName, plan, contactEmail, createdAt",
       "impact": "Утечка внутренних полей через публичный API исключена.",
-      "suggestedFix": "Не требуется: структура ответа совпадает с контрактом.",
+      "suggestedFix": "Не требуется: структура фактического ответа и исходника совпадает с контрактом.",
       "evidence": {
         "filePath": "src/app/api/stand/fixed/profile/route.ts",
         "lineRange": "7-13",

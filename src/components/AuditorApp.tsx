@@ -22,11 +22,19 @@ import {
 import type { StandVersion } from "@/lib/public-contract";
 import {
   AUDIT_STATUS_LABEL,
+  summarizeChecks,
   type AuditCategory,
   type AuditCheckItem,
   type AuditRunReport,
   type AuditStatus,
 } from "@/lib/audit/types";
+
+interface LiveSyncState {
+  status: "idle" | "loading" | "live" | "error";
+  error?: string;
+  checkedAt?: string;
+  checks: AuditCheckItem[] | null;
+}
 
 interface AuditorAppProps {
   originalReport: AuditRunReport;
@@ -67,30 +75,23 @@ export function AuditorApp({
   const [version, setVersion] = useState<StandVersion>(initialVersion);
   const [activeTab, setActiveTab] = useState<AuditCategory>(initialTab);
   const [pinExpanded, setPinExpanded] = useState(true);
-  const [liveSyncing, setLiveSyncing] = useState(false);
-  const [liveChecks, setLiveChecks] = useState<Record<StandVersion, AuditCheckItem[] | null>>({
-    original: null,
-    fixed: null,
+  const [liveState, setLiveState] = useState<Record<StandVersion, LiveSyncState>>({
+    original: { status: "idle", checks: null },
+    fixed: { status: "idle", checks: null },
   });
   const [selectedSecurityId, setSelectedSecurityId] = useState<string>("sec-api-contract");
   const [selectedParamId, setSelectedParamId] = useState<string>("param-cookie-flags");
 
+  const currentLive = liveState[version];
   const baseReport = version === "fixed" ? fixedReport : originalReport;
-  const activeChecks = liveChecks[version]
+  const activeChecks = currentLive.checks
     ? [
         ...baseReport.checks.filter((c) => c.category === "logic"),
-        ...(liveChecks[version] ?? []),
+        ...currentLive.checks,
       ]
     : baseReport.checks;
 
-  const summary = activeChecks.reduce(
-    (acc, c) => {
-      acc.total += 1;
-      acc[c.status] += 1;
-      return acc;
-    },
-    { total: 0, passed: 0, confirmed_issue: 0, needs_review: 0, inconclusive: 0 }
-  );
+  const summary = summarizeChecks(activeChecks);
 
   const logicCheck = activeChecks.find((c) => c.category === "logic") ?? baseReport.checks[0];
   const securityChecks = activeChecks.filter((c) => c.category === "security");
@@ -101,27 +102,56 @@ export function AuditorApp({
   const selectedParam = paramChecks.find((c) => c.id === selectedParamId) ?? paramChecks[0];
 
   const syncLiveChecks = async (targetVersion: StandVersion) => {
-    setLiveSyncing(true);
+    setLiveState((prev) => ({
+      ...prev,
+      [targetVersion]: { ...prev[targetVersion], status: "loading", error: undefined },
+    }));
     try {
-      const res = await fetch(`/api/audit/live?version=${targetVersion}`);
-      if (res.ok) {
-        const data = (await res.json()) as { checks?: AuditCheckItem[] };
-        if (Array.isArray(data.checks)) {
-          setLiveChecks((prev) => ({ ...prev, [targetVersion]: data.checks ?? null }));
-        }
+      const res = await fetch(`/api/audit/live?version=${targetVersion}`, { cache: "no-store" });
+      if (!res.ok) {
+        const msg = `HTTP ${res.status} от /api/audit/live`;
+        setLiveState((prev) => ({
+          ...prev,
+          [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+        }));
+        return;
       }
-    } catch {
-      // Fall back silently to recorded checks
-    } finally {
-      setLiveSyncing(false);
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        checkedAt?: string;
+        checks?: AuditCheckItem[];
+      };
+      if (data.ok === false || !Array.isArray(data.checks)) {
+        const msg = data.error || "Сервер не вернул список live-проверок";
+        setLiveState((prev) => ({
+          ...prev,
+          [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+        }));
+        return;
+      }
+      setLiveState((prev) => ({
+        ...prev,
+        [targetVersion]: {
+          status: "live",
+          checkedAt: data.checkedAt,
+          checks: data.checks ?? null,
+        },
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLiveState((prev) => ({
+        ...prev,
+        [targetVersion]: { ...prev[targetVersion], status: "error", error: msg, checks: null },
+      }));
     }
   };
 
   useEffect(() => {
-    if (reportStarted && !liveChecks[version]) {
+    if (reportStarted && currentLive.status === "idle") {
       void syncLiveChecks(version);
     }
-  }, [reportStarted, version, liveChecks]);
+  }, [reportStarted, version, currentLive.status]);
 
   const handleStartDemo = () => {
     setReportStarted(true);
@@ -266,11 +296,26 @@ export function AuditorApp({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#FFB45B]">
-                      Запись тестового прогона
+                      Логика (Playwright): запись прогона
                     </span>
-                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
-                      {liveSyncing ? "Обновление API/HTTP..." : "API & HTTP проверены live"}
-                    </span>
+                    {currentLive.status === "live" && (
+                      <span
+                        data-testid="live-audit-status-badge"
+                        className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300"
+                      >
+                        API и параметры проверены live сейчас
+                      </span>
+                    )}
+                    {currentLive.status === "loading" && (
+                      <span className="rounded-full border border-sky-400/35 bg-sky-400/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-sky-300">
+                        Выполняется live-запрос API и HTTP...
+                      </span>
+                    )}
+                    {currentLive.status === "error" && (
+                      <span className="rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-rose-300">
+                        Live-запрос не удался · показана запись прогона
+                      </span>
+                    )}
                     <span className="font-mono text-[11px] text-[#8E8B82]">
                       Версия стенда: <strong className="text-[#F4F0E8]">{version}</strong>
                     </span>
@@ -314,6 +359,32 @@ export function AuditorApp({
                   </button>
                 </div>
               </div>
+
+              {/* Explicit Live Request Failure Disclosure */}
+              {currentLive.status === "error" && (
+                <div
+                  data-testid="live-audit-error-banner"
+                  role="alert"
+                  className="mt-3 flex flex-col justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <strong className="font-semibold text-rose-100">
+                      Live-запрос аудитора не удался:{" "}
+                    </strong>
+                    <span>{currentLive.error || "не удалось связаться с /api/audit/live"}. </span>
+                    <span className="text-rose-200/85">
+                      Ниже показан сохранённый отчёт с пометкой «Запись прогона».
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void syncLiveChecks(version)}
+                    className="shrink-0 rounded-lg border border-rose-300/40 bg-[#0D1321] px-3 py-1 font-mono text-[11px] font-semibold text-rose-200 hover:border-rose-200"
+                  >
+                    Повторить live
+                  </button>
+                </div>
+              )}
 
               {/* Explicit 4-Status Metrics Bar */}
               <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#F4F0E8]/10 pt-4 sm:grid-cols-4">
@@ -362,9 +433,21 @@ export function AuditorApp({
             >
               {(
                 [
-                  { id: "logic", label: "Логика" },
-                  { id: "security", label: "Уязвимости" },
-                  { id: "params", label: "Параметры" },
+                  { id: "logic", label: "Логика · Запись прогона" },
+                  {
+                    id: "security",
+                    label:
+                      currentLive.status === "live"
+                        ? "Уязвимости · Live"
+                        : "Уязвимости · Запись прогона",
+                  },
+                  {
+                    id: "params",
+                    label:
+                      currentLive.status === "live"
+                        ? "Параметры · Live"
+                        : "Параметры · Запись прогона",
+                  },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;

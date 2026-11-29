@@ -1,7 +1,7 @@
 {
   "version": "original",
   "runLabel": "Исходная версия (до правок)",
-  "generatedAt": "2026-11-29T12:15:12.545Z",
+  "generatedAt": "2026-11-29T12:56:06.421Z",
   "targetUrl": "http://127.0.0.1:3210/stand/original",
   "executionMode": "playwright_live_run",
   "summary": {
@@ -48,9 +48,9 @@
       "title": "Контракт публичного API (/profile): лишние внутренние поля",
       "status": "confirmed_issue",
       "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
-      "actual": "Найдены лишние поля в ответе: internalRiskNotes, adminWebhookToken",
+      "actual": "Найдены лишние поля в JSON-ответе: internalRiskNotes, adminWebhookToken",
       "impact": "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые токены прямо в публичном JSON.",
-      "suggestedFix": "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать internalRiskNotes и adminWebhookToken из публичного обработчика.",
+      "suggestedFix": "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать лишние поля из публичного обработчика.",
       "evidence": {
         "filePath": "src/app/api/stand/original/profile/route.ts",
         "lineRange": "8-16",
