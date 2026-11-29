@@ -9,6 +9,35 @@ export type PublicAuditErrorCode =
 
 export type HeaderObservation = "present" | "missing" | "not_applicable";
 
+export type SecurityCheckId =
+  | "https" | "hsts" | "csp" | "nosniff" | "framing" | "referrer"
+  | "cookie_secure" | "cookie_http_only" | "cookie_same_site"
+  | "mixed_content" | "form_transport" | "password_method";
+
+export interface SecurityCheck {
+  id: SecurityCheckId;
+  status: "ok" | "review" | "not_applicable" | "not_checked";
+  count?: number;
+  addresses?: string[];
+}
+
+export interface PublicPageFinding {
+  kind: "page_error" | "broken_link" | "broken_asset" | "bad_asset_type" | "missing_anchor" | "empty_link" | "missing_submit";
+  address: string;
+  status?: number;
+  contentType?: string;
+  count?: number;
+}
+
+export interface PageCoverage {
+  markup: "complete" | "partial" | "unavailable";
+  linksFound: number;
+  assetsFound: number;
+  linksProbed: number;
+  assetsProbed: number;
+  unverified: number;
+}
+
 export interface PublicPageReport {
   requestedUrl: string;
   finalUrl: string;
@@ -23,6 +52,9 @@ export interface PublicPageReport {
     hsts: HeaderObservation;
     nosniff: HeaderObservation;
   };
+  findings: PublicPageFinding[];
+  securityChecks: SecurityCheck[];
+  coverage: PageCoverage;
 }
 
 export type PublicAuditResponse =

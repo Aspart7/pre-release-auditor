@@ -2,10 +2,14 @@ import { lookup } from "node:dns/promises";
 import { request as requestHttp, type IncomingHttpHeaders } from "node:http";
 import { request as requestHttps } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { inspectPageLinks, inspectProtection, readHeader } from "./public-diagnostics";
+import { analyzePageMarkup, displayPageAddress } from "./public-markup";
 import type { PublicAuditErrorCode, PublicPageReport } from "./public-page-types";
 
 const MAX_REDIRECTS = 4;
-const REQUEST_DEADLINE_MS = 9_000;
+const REQUEST_DEADLINE_MS = 11_000;
+const MAX_MARKUP_BYTES = 192 * 1024;
+const HTML = /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const NON_PUBLIC_SUFFIXES = [
   ".local", ".localhost", ".internal", ".home.arpa", ".test", ".example", ".invalid", ".onion",
@@ -78,10 +82,14 @@ export function parsePublicTarget(input: string, base?: URL): URL {
 }
 
 type Address = { address: string; family: number };
-type Snapshot = { status: number; headers: IncomingHttpHeaders };
+type Snapshot = {
+  status: number;
+  headers: IncomingHttpHeaders;
+  markup?: { text: string; complete: boolean };
+};
 type Dependencies = {
   resolve: (hostname: string) => Promise<Address[]>;
-  request: (url: URL, endpoint: Address, signal: AbortSignal) => Promise<Snapshot>;
+  request: (url: URL, endpoint: Address, signal: AbortSignal, method: "GET" | "HEAD") => Promise<Snapshot>;
 };
 
 function withinDeadline<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -112,7 +120,7 @@ async function resolveEndpoint(url: URL, resolve: Dependencies["resolve"], signa
   return address;
 }
 
-function requestHeaders(url: URL, endpoint: Address, signal: AbortSignal): Promise<Snapshot> {
+function requestSnapshot(url: URL, endpoint: Address, signal: AbortSignal, method: "GET" | "HEAD"): Promise<Snapshot> {
   const secure = url.protocol === "https:";
   const request = secure ? requestHttps : requestHttp;
   const host = hostnameOf(url);
@@ -123,20 +131,51 @@ function requestHeaders(url: URL, endpoint: Address, signal: AbortSignal): Promi
       hostname: endpoint.address,
       family: endpoint.family,
       path: url.pathname + url.search,
-      method: "GET",
+      method,
       agent: false,
       signal,
       maxHeaderSize: 24 * 1024,
       headers: {
         Host: url.host,
-        Accept: "text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5",
+        Accept: method === "HEAD" ? "*/*" : "text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5",
+        "Accept-Encoding": "identity",
         "User-Agent": "PreReleaseSiteAuditor/1.0",
       },
       ...(secure ? { servername: isIP(host) ? "" : host, rejectUnauthorized: true } : {}),
     }, (response) => {
-      if (response.statusCode === undefined) reject(new PublicAuditError("connection_error"));
-      else resolve({ status: response.statusCode, headers: response.headers });
-      response.destroy();
+      const { statusCode: status, headers } = response;
+      if (status === undefined) {
+        reject(new PublicAuditError("connection_error"));
+        response.destroy();
+        return;
+      }
+      const contentType = readHeader(headers, "content-type");
+      const encoding = readHeader(headers, "content-encoding");
+      if (method === "HEAD" || status < 200 || status >= 300 || !HTML.test(contentType) || (encoding && encoding !== "identity")) {
+        resolve({ status, headers });
+        response.destroy();
+        return;
+      }
+      const buffers: Buffer[] = [];
+      let bytes = 0;
+      const finish = (complete: boolean) => {
+        const charset = contentType.match(/;\s*charset\s*=\s*["']?([\w.-]+)/i)?.[1];
+        let decoder: TextDecoder;
+        try { decoder = new TextDecoder(charset); } catch { decoder = new TextDecoder(); }
+        resolve({ status, headers, markup: { text: decoder.decode(Buffer.concat(buffers)), complete } });
+      };
+      response.on("data", (data: Buffer) => {
+        const remaining = MAX_MARKUP_BYTES - bytes;
+        buffers.push(data.subarray(0, remaining));
+        bytes += Math.min(data.length, remaining);
+        if (data.length > remaining) {
+          finish(false);
+          response.destroy();
+        }
+      });
+      response.once("end", () => finish(true));
+      response.once("aborted", () => finish(false));
+      response.once("error", reject);
     });
     outgoing.once("error", reject);
     outgoing.end();
@@ -145,17 +184,8 @@ function requestHeaders(url: URL, endpoint: Address, signal: AbortSignal): Promi
 
 const defaults: Dependencies = {
   resolve: (hostname) => lookup(hostname, { all: true }),
-  request: requestHeaders,
+  request: requestSnapshot,
 };
-
-function displayUrl(url: URL): string {
-  return url.origin + url.pathname;
-}
-
-function readHeader(headers: IncomingHttpHeaders, name: string): string {
-  const value = headers[name];
-  return typeof value === "string" ? value.trim() : value?.join(", ").trim() ?? "";
-}
 
 export async function auditPublicPage(
   target: URL,
@@ -170,10 +200,11 @@ export async function auditPublicPage(
   for (;;) {
     const endpoint = await resolveEndpoint(current, dependencies.resolve, signal);
     let snapshot: Snapshot;
+    const pageSignal = AbortSignal.any([signal, AbortSignal.timeout(6500)]);
     try {
-      snapshot = await dependencies.request(current, endpoint, signal);
+      snapshot = await dependencies.request(current, endpoint, pageSignal, "GET");
     } catch {
-      throw new PublicAuditError(signal.aborted ? "timeout" : "connection_error");
+      throw new PublicAuditError(pageSignal.aborted ? "timeout" : "connection_error");
     }
     const { status, headers } = snapshot;
 
@@ -182,31 +213,39 @@ export async function auditPublicPage(
       const next = parsePublicTarget(headers.location, current);
       if (visited.has(next.href)) throw new PublicAuditError("redirect_error");
       visited.add(next.href);
-      redirects.push({ status, from: displayUrl(current), to: displayUrl(next) });
+      redirects.push({ status, from: displayPageAddress(current), to: displayPageAddress(next) });
       current = next;
       continue;
     }
 
     const https = current.protocol === "https:";
     const contentType = readHeader(headers, "content-type").slice(0, 120) || null;
-    const html = /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i.test(contentType ?? "");
+    const html = HTML.test(contentType ?? "");
     const hsts = readHeader(headers, "strict-transport-security")
       .match(/(?:^|;)\s*max-age\s*=\s*(?:"([0-9]+)"|([0-9]+))\s*(?=;|$)/i);
+    const observations: PublicPageReport["headers"] = {
+      csp: !html ? "not_applicable" : readHeader(headers, "content-security-policy") ? "present" : "missing",
+      hsts: !https ? "not_applicable" : hsts && Number(hsts[1] ?? hsts[2]) > 0 ? "present" : "missing",
+      nosniff: readHeader(headers, "x-content-type-options").toLowerCase() === "nosniff" ? "present" : "missing",
+    };
+    const markup = snapshot.markup ? analyzePageMarkup(snapshot.markup.text, current, snapshot.markup.complete) : null;
+    const { coverage, findings } = await inspectPageLinks(markup, signal,
+      (url, probeSignal) => dependencies.request(url, endpoint, probeSignal, "HEAD"));
+    if (status < 200 || status >= 300) findings.unshift({ kind: "page_error", address: displayPageAddress(current), status });
 
     return {
-      requestedUrl: displayUrl(target),
-      finalUrl: displayUrl(current),
+      requestedUrl: displayPageAddress(target),
+      finalUrl: displayPageAddress(current),
       checkedAt: new Date().toISOString(),
       durationMs: Math.round(performance.now() - start),
       https,
       status,
       contentType,
       redirects,
-      headers: {
-        csp: !html ? "not_applicable" : readHeader(headers, "content-security-policy") ? "present" : "missing",
-        hsts: !https ? "not_applicable" : hsts && Number(hsts[1] ?? hsts[2]) > 0 ? "present" : "missing",
-        nosniff: readHeader(headers, "x-content-type-options").toLowerCase() === "nosniff" ? "present" : "missing",
-      },
+      headers: observations,
+      findings,
+      coverage,
+      securityChecks: inspectProtection(https, headers, observations, markup),
     };
   }
 }

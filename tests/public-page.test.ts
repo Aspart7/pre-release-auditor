@@ -66,4 +66,66 @@ describe("public page audit", () => {
     })).rejects.toThrow("redirect_error");
     expect(request).toHaveBeenCalledTimes(1);
   });
+
+  it("reports failed links and resources, respects the HTTP-only coverage, and suggests markup fixes", async () => {
+    const request = vi.fn(async (url: URL, _endpoint: unknown, _signal: AbortSignal, method: string) => {
+      if (method === "GET") {
+        return {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "content-security-policy": "frame-ancestors https:",
+            "x-frame-options": "DENY",
+            "set-cookie": ["session=sample-value; Path=/", "skin=sample-value; Secure; HttpOnly; SameSite=Lax"],
+          },
+          markup: {
+            complete: true,
+            text: '<a href="/missing">Missing</a><a href="/unsupported">Protected</a>' +
+              '<a href="https://example.org/">External</a><a href="/logout">Leave</a><a href="/list?next=1">List</a>' +
+              '<a href="#missing">Missing section</a><a href="">Empty</a>' +
+              '<img src="/missing.png"><script src="/app.js"></script><img src="http://example.com/icon.png">' +
+              '<form method="get" action="http://example.com/login"><input type="password" name="test"></form>',
+          },
+        };
+      }
+      if (url.pathname === "/app.js") return { status: 200, headers: { "content-type": "text/html" } };
+      if (url.pathname === "/unsupported") return { status: 405, headers: {} };
+      return { status: 404, headers: {} };
+    });
+    const report = await auditPublicPage(parsePublicTarget("example.com"), {
+      resolve: async () => publicDns,
+      request,
+    });
+
+    expect(report.findings.map((issue) => issue.kind)).toEqual([
+      "missing_anchor", "empty_link", "missing_submit", "broken_link", "broken_asset", "bad_asset_type",
+    ]);
+    expect(report.findings).toContainEqual({ kind: "broken_link", address: "https://example.com/missing", status: 404 });
+    expect(report.coverage).toMatchObject({ linksFound: 2, assetsFound: 2, linksProbed: 2, assetsProbed: 2, unverified: 1 });
+    expect(request.mock.calls.slice(1).map(([url, , , method]) => [url.pathname, method]))
+      .toEqual([["/missing", "HEAD"], ["/unsupported", "HEAD"], ["/missing.png", "HEAD"], ["/app.js", "HEAD"]]);
+    expect(report.securityChecks).toHaveLength(12);
+    expect(report.securityChecks).toContainEqual({ id: "framing", status: "review" });
+    for (const id of ["mixed_content", "cookie_secure", "cookie_http_only", "cookie_same_site", "form_transport", "password_method"]) {
+      expect(report.securityChecks).toContainEqual(expect.objectContaining({ id, status: "review", count: 1 }));
+    }
+    expect(JSON.stringify(report)).not.toContain("sample-value");
+  });
+
+  it("limits secondary requests and does not claim full markup coverage when the page is truncated", async () => {
+    const request = vi.fn(async (_url: URL, _endpoint: unknown, _signal: AbortSignal, method: string) => {
+      const headers = { "content-type": "text/html" };
+      if (method === "HEAD") return { status: 200, headers };
+      return { status: 200, headers, markup: { complete: false, text:
+        '<a href="#not-in-this-part">Section</a>' +
+        Array.from({ length: 20 }, (_, index) => '<a href="/item-' + index + '">item</a>').join(""),
+      } };
+    });
+    const report = await auditPublicPage(parsePublicTarget("example.com"), {
+      resolve: async () => publicDns, request,
+    });
+    expect(report.coverage).toMatchObject({ markup: "partial", linksFound: 20, linksProbed: 6 });
+    expect(report.securityChecks).toContainEqual({ id: "mixed_content", status: "not_checked" });
+    expect(report.findings).toEqual([]);
+  });
 });
