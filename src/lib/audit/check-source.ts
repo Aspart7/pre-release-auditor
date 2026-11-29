@@ -124,6 +124,19 @@ export function checkDependencyLockfile(
 ): AuditCheckItem {
   const relPath = `fixtures/${version}-lockfile.json`;
   const absPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(absPath)) {
+    return {
+      id: "sec-lockfile-minimist",
+      category: "security",
+      title: "Проверка lockfile-фида зависимостей (minimist)",
+      status: "inconclusive",
+      expected: "minimist >= 1.2.6",
+      actual: "Проверка не завершилась: фикстура lockfile недоступна в серверном бандле",
+      impact: "Не удалось прочитать lockfile-фид.",
+      suggestedFix: "Передать fixtures/*.json в outputFileTracingIncludes.",
+      evidence: { filePath: relPath },
+    };
+  }
   const fixture = JSON.parse(fs.readFileSync(absPath, "utf8")) as LockfileFixture;
   const entry = fixture.packages?.["node_modules/minimist"];
   const foundVer = entry?.version || "unknown";
