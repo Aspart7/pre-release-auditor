@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   outputFileTracingIncludes: {
+    "/": ["./public/reports/*.json"],
     "/api/audit/live": [
       "./src/app/api/stand/*/profile/route.ts",
       "./fixtures/*.json",
