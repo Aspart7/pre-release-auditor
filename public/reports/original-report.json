@@ -1,7 +1,7 @@
 {
   "version": "original",
   "runLabel": "Исходная версия (до правок)",
-  "generatedAt": "2026-11-29T12:56:06.421Z",
+  "generatedAt": "2026-11-29T17:19:21.146Z",
   "targetUrl": "http://127.0.0.1:3210/stand/original",
   "executionMode": "playwright_live_run",
   "summary": {
@@ -17,6 +17,8 @@
       "category": "logic",
       "title": "Ложное подтверждение отправки заявки («тихая потеря лида»)",
       "status": "confirmed_issue",
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:21.146Z",
       "expected": "Ожидали 1 заявку в хранилище после баннера «Заявка отправлена»",
       "actual": "Ожидали 1 заявку · Сохранено 0",
       "impact": "Посетитель видит «Заявка отправлена» и закрывает сайт, а менеджер никогда не получит контакт — прямая потеря обращений.",
@@ -31,9 +33,9 @@
           "heightPct": 6
         },
         "traceSteps": [
-          "Форма отправлена (/stand/original)",
+          "Форма отправлена на тестовом стенде (/stand/original)",
           "Сайт показал успех («Заявка отправлена»)",
-          "Серверная запись проверена: сохранено 0"
+          "Серверная запись проверена (run original_1795972761146_de9d2650): сохранено 0"
         ],
         "storageResult": {
           "ok": true,
@@ -47,14 +49,21 @@
       "category": "security",
       "title": "Контракт публичного API (/profile): лишние внутренние поля",
       "status": "confirmed_issue",
+      "reasonCode": "api_extra_fields",
+      "reasonParams": {
+        "route": "/api/stand/original/profile",
+        "fields": "internalRiskNotes, adminWebhookToken"
+      },
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.157Z",
       "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
       "actual": "Найдены лишние поля в JSON-ответе: internalRiskNotes, adminWebhookToken",
-      "impact": "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые токены прямо в публичном JSON.",
+      "impact": "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые поля прямо в публичном JSON.",
       "suggestedFix": "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать лишние поля из публичного обработчика.",
       "evidence": {
         "filePath": "src/app/api/stand/original/profile/route.ts",
         "lineRange": "8-16",
-        "codeSnippet": "8:   return NextResponse.json({\n9:     id: \"kf_demo_01\",\n10:     companyName: \"Kaspian Flow (Demo)\",\n11:     plan: \"Growth Sandbox\",\n12:     contactEmail: \"sales@kaspianflow.example\",\n13:     createdAt: \"2026-11-28T10:00:00Z\",\n14:     internalRiskNotes: \"manual-billing-review-tier-2\",\n15:     adminWebhookToken: \"kf_demo_internal_ref_masked_009\",\n16:   });",
+        "codeSnippet": "8:   return NextResponse.json({\n9:     id: \"kf_demo_01\",\n10:     companyName: \"Kaspian Flow (Demo)\",\n11:     plan: \"Growth Sandbox\",\n12:     contactEmail: \"sales@kaspianflow.example\",\n13:     createdAt: \"2026-11-28T10:00:00Z\",\n14:     internalRiskNotes: \"<redacted>\",\n15:     adminWebhookToken: \"<redacted>\",\n16:   });",
         "extraFields": [
           "internalRiskNotes",
           "adminWebhookToken"
@@ -67,6 +76,13 @@
       "category": "security",
       "title": "Проверка lockfile-фида зависимостей (minimist)",
       "status": "confirmed_issue",
+      "reasonCode": "lockfile_vulnerable",
+      "reasonParams": {
+        "version": "1.2.5",
+        "advisory": "GHSA-xvch-5gv4-984h"
+      },
+      "dataSource": "fixture_lockfile",
+      "checkedAt": "2026-11-29T17:19:24.190Z",
       "expected": "minimist >= 1.2.6 (без известных бюллетеней Prototype Pollution)",
       "actual": "Зафиксирована уязвимая версия minimist@1.2.5 в тестовом lockfile",
       "impact": "Уязвимость Prototype Pollution (GHSA-xvch-5gv4-984h / CVE-2021-44906) при разборе недоверенных аргументов.",
@@ -84,10 +100,16 @@
       "category": "params",
       "title": "Атрибуты сессионной cookie (stand_session)",
       "status": "confirmed_issue",
-      "expected": "Set-Cookie содержит HttpOnly, Secure и SameSite=Lax/Strict",
-      "actual": "Cookie найдена, отсутствуют флаги: HttpOnly, Secure, SameSite",
-      "impact": "Без HttpOnly и SameSite клиентский скрипт может прочитать cookie или отправить запрос с чужого сайта (XSS/CSRF).",
-      "suggestedFix": "Добавить ; HttpOnly; Secure; SameSite=Lax к сессионной cookie в middleware / Set-Cookie.",
+      "reasonCode": "cookie_missing_flags",
+      "reasonParams": {
+        "missing": "HttpOnly, Secure, SameSite"
+      },
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
+      "expected": "Set-Cookie для stand_session содержит HttpOnly, Secure и SameSite=Lax/Strict",
+      "actual": "stand_session найдена, не выполнены требования: HttpOnly, Secure, SameSite",
+      "impact": "Без HttpOnly, Secure и SameSite клиентский скрипт или сторонний сайт может перехватить сессию или выполнить CSRF-запрос.",
+      "suggestedFix": "Добавить ; HttpOnly; Secure; SameSite=Lax к cookie stand_session в middleware.",
       "evidence": {
         "route": "/stand/original",
         "headerSnippet": "Set-Cookie: stand_session=***; Path=/"
@@ -98,10 +120,14 @@
       "category": "params",
       "title": "Заголовок Content-Security-Policy (CSP)",
       "status": "confirmed_issue",
-      "expected": "Задан Content-Security-Policy с default-src 'self' и frame-ancestors 'none'",
-      "actual": "Заголовок Content-Security-Policy отсутствует",
-      "impact": "Браузер не ограничивает загрузку посторонних скриптов и позволяет встраивать страницу в скрытый iframe (кликджекинг).",
-      "suggestedFix": "Включить Content-Security-Policy с default-src 'self' и frame-ancestors 'none'.",
+      "reasonCode": "csp_missing",
+      "reasonParams": {},
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
+      "expected": "Content-Security-Policy включает default-src 'self' и строго одиночный frame-ancestors 'none'",
+      "actual": "Нарушение CSP: заголовок Content-Security-Policy отсутствует",
+      "impact": "При отсутствии default-src 'self' или строгой директивы frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
+      "suggestedFix": "Установить одну Content-Security-Policy без дубликатов директив: default-src 'self' и строго frame-ancestors 'none'.",
       "evidence": {
         "route": "/stand/original",
         "headerSnippet": "Content-Security-Policy: <missing>"
@@ -112,6 +138,10 @@
       "category": "params",
       "title": "Защита от MIME-sniffing (X-Content-Type-Options)",
       "status": "confirmed_issue",
+      "reasonCode": "nosniff_missing",
+      "reasonParams": {},
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
       "expected": "X-Content-Type-Options: nosniff",
       "actual": "Заголовок X-Content-Type-Options отсутствует",
       "impact": "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",
