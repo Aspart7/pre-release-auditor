@@ -10,6 +10,7 @@ import {
 } from "../src/lib/audit/check-source";
 import { checkLiveHttpParameters, evaluateHttpParameters } from "../src/lib/audit/check-http";
 import { evaluateLeadLogicCheck } from "../src/lib/audit/check-logic";
+import { formatLiveSyncError, localizeCheckForDisplay } from "../src/lib/audit/i18n";
 import { loadRecordedReport } from "../src/lib/audit/load-reports";
 import { validateAuditReport, validateLiveApiResponse } from "../src/lib/audit/schema";
 import { summarizeChecks } from "../src/lib/audit/types";
@@ -147,6 +148,128 @@ describe("Pre-release Auditor Core & Credibility Checks", () => {
     expect(strictCookie.evidence.headerSnippet).not.toContain("secret_val_456");
     expect(frameCsp.status).toBe("confirmed_issue");
     expect(frameCsp.actual).toContain("frame-ancestors");
+  });
+
+  it("rejects conflicting frame-ancestors, duplicate CSP directives, and multi-policy comma CSP per CSP3", () => {
+    const baseCookies = ["stand_session=secret; Path=/; HttpOnly; Secure; SameSite=Lax"];
+
+    // 1. Conflicting sources with 'none' in frame-ancestors -> NOT passed (confirmed_issue)
+    const conflictEvil = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; frame-ancestors 'none' https://evil.example",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(conflictEvil.status).toBe("confirmed_issue");
+    expect(conflictEvil.reasonCode).toBe("csp_frame_ancestors_conflicting");
+
+    const conflictSelf = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; frame-ancestors 'self' 'none'",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(conflictSelf.status).toBe("confirmed_issue");
+    expect(conflictSelf.reasonCode).toBe("csp_frame_ancestors_conflicting");
+
+    // 2. Duplicate directive where CSP3 first-directive-wins FAILS -> confirmed_issue
+    const dupFailFirst = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; frame-ancestors *; frame-ancestors 'none'",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(dupFailFirst.status).toBe("confirmed_issue");
+    expect(dupFailFirst.reasonCode).toBe("csp_duplicate_effective_fail");
+
+    // 3. Duplicate directive where first passes but duplicate is ambiguous -> inconclusive
+    const dupAmbiguous = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; frame-ancestors 'none'; frame-ancestors https://evil.example",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(dupAmbiguous.status).toBe("inconclusive");
+    expect(dupAmbiguous.reasonCode).toBe("csp_duplicate_directive");
+
+    // 4. Multi-policy comma-separated CSP -> inconclusive
+    const multiPolicy = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; frame-ancestors 'none', default-src *",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(multiPolicy.status).toBe("inconclusive");
+    expect(multiPolicy.reasonCode).toBe("csp_multi_policy");
+
+    // 5. Strictly single default-src 'self' and frame-ancestors 'none' -> passed
+    const clean = evaluateHttpParameters({
+      route: "/stand/fixed",
+      setCookies: baseCookies,
+      csp: "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
+      xContentTypeOptions: "nosniff",
+    }).find((c) => c.id === "param-csp")!;
+    expect(clean.status).toBe("passed");
+    expect(clean.reasonCode).toBe("csp_ok");
+  });
+
+  it("translates HTTP 503, 302 redirect, timeout, network error, and live sync errors cleanly to RU and EN without Cyrillic leaks", async () => {
+    const http503 = await checkLiveHttpParameters("https://example.test", "fixed", {
+      fetcher: async () => new Response("Service Unavailable", { status: 503 }),
+    });
+    const api503 = await import("../src/lib/audit/check-source").then((m) =>
+      m.checkLiveApiContract("https://example.test", "fixed", ROOT, {
+        fetcher: async () => new Response("Service Unavailable", { status: 503 }),
+      })
+    );
+    const http302 = await checkLiveHttpParameters("https://example.test", "original", {
+      fetcher: async () =>
+        new Response(null, { status: 302, headers: { location: "https://example.test/login" } }),
+    });
+    const netErr = await checkLiveHttpParameters("https://example.test", "fixed", {
+      fetcher: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    });
+    const timeoutErr = await checkLiveHttpParameters("https://example.test", "fixed", {
+      timeoutMs: 42,
+      fetcher: async () => {
+        const e = new Error("Aborted");
+        e.name = "AbortError";
+        throw e;
+      },
+    });
+
+    const controlled = [http503[0]!, api503, http302[0]!, netErr[0]!, timeoutErr[0]!];
+    for (const item of controlled) {
+      const ruItem = localizeCheckForDisplay(item, "ru");
+      expect(ruItem.title).toMatch(/[А-Яа-яЁё]/);
+      expect(ruItem.actual).toMatch(/[А-Яа-яЁё]/);
+
+      const enItem = localizeCheckForDisplay(item, "en");
+      for (const field of [
+        enItem.title,
+        enItem.expected,
+        enItem.actual,
+        enItem.impact,
+        enItem.suggestedFix,
+      ]) {
+        expect(field).not.toMatch(/[А-Яа-яЁё]/);
+      }
+    }
+
+    expect(localizeCheckForDisplay(http503[0]!, "en").title).toContain("HTTP check for route");
+    expect(localizeCheckForDisplay(http503[0]!, "en").actual).toContain("503");
+    expect(localizeCheckForDisplay(api503, "en").actual).toContain("503");
+    expect(formatLiveSyncError("live_endpoint_http_error", { status: 503, route: "/api/audit/live" }, "en")).toBe(
+      "Endpoint /api/audit/live returned HTTP 503."
+    );
+    expect(formatLiveSyncError("live_endpoint_http_error", { status: 503, route: "/api/audit/live" }, "ru")).toContain(
+      "503"
+    );
+    expect(formatLiveSyncError("live_endpoint_timeout", { timeoutMs: 7000 }, "en")).not.toMatch(
+      /[А-Яа-яЁё]/
+    );
   });
 
   it("returns inconclusive on non-2xx status, unexpected redirect, and fetch timeout", async () => {

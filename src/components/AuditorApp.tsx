@@ -25,6 +25,7 @@ import type { StandVersion } from "@/lib/public-contract";
 import {
   AUDITOR_STATUS_LABELS,
   DATA_SOURCE_LABELS,
+  formatLiveSyncError,
   localizeCheckForDisplay,
   type AuditorLang,
 } from "@/lib/audit/i18n";
@@ -34,8 +35,10 @@ import {
   type AuditCategory,
   type AuditCheckItem,
   type AuditDataSource,
+  type AuditReasonParams,
   type AuditRunReport,
   type AuditStatus,
+  type LiveSyncErrorCode,
 } from "@/lib/audit/types";
 
 interface AuditorAppProps {
@@ -50,7 +53,8 @@ interface AuditorAppProps {
 
 interface LiveSyncState {
   status: "idle" | "loading" | "live" | "error";
-  error?: string;
+  errorCode?: LiveSyncErrorCode;
+  errorParams?: AuditReasonParams;
   checkedAt?: string;
   checks: AuditCheckItem[] | null;
 }
@@ -198,7 +202,12 @@ export function AuditorApp({
   const syncLiveChecks = useCallback(async (targetVersion: StandVersion) => {
     setLiveState((prev) => ({
       ...prev,
-      [targetVersion]: { ...prev[targetVersion], status: "loading", error: undefined },
+      [targetVersion]: {
+        ...prev[targetVersion],
+        status: "loading",
+        errorCode: undefined,
+        errorParams: undefined,
+      },
     }));
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 7000);
@@ -212,7 +221,8 @@ export function AuditorApp({
           ...prev,
           [targetVersion]: {
             status: "error",
-            error: `HTTP ${res.status} /api/audit/live`,
+            errorCode: "live_endpoint_http_error",
+            errorParams: { status: res.status, route: "/api/audit/live" },
             checks: null,
           },
         }));
@@ -223,7 +233,12 @@ export function AuditorApp({
       if (!validated.ok) {
         setLiveState((prev) => ({
           ...prev,
-          [targetVersion]: { status: "error", error: validated.error, checks: null },
+          [targetVersion]: {
+            status: "error",
+            errorCode: "live_endpoint_schema_invalid",
+            errorParams: { error: validated.error },
+            checks: null,
+          },
         }));
         return;
       }
@@ -236,15 +251,20 @@ export function AuditorApp({
         },
       }));
     } catch (err) {
-      const msg =
-        err instanceof Error && err.name === "AbortError"
-          ? "Request timed out"
-          : err instanceof Error
-            ? err.message
-            : String(err);
+      const isTimeout = err instanceof Error && err.name === "AbortError";
       setLiveState((prev) => ({
         ...prev,
-        [targetVersion]: { status: "error", error: msg, checks: null },
+        [targetVersion]: {
+          status: "error",
+          errorCode: isTimeout ? "live_endpoint_timeout" : "live_endpoint_network_error",
+          errorParams: isTimeout
+            ? { timeoutMs: 7000, route: "/api/audit/live" }
+            : {
+                route: "/api/audit/live",
+                error: err instanceof Error ? err.message : String(err),
+              },
+          checks: null,
+        },
       }));
     } finally {
       window.clearTimeout(timer);
@@ -551,7 +571,15 @@ export function AuditorApp({
                     <strong className="font-semibold text-rose-100">
                       {isEn ? "Live stand check failed: " : "Живой запрос аудитора не удался: "}
                     </strong>
-                    <span>{currentLive.error}. </span>
+                    <span>
+                      {currentLive.errorCode
+                        ? formatLiveSyncError(
+                            currentLive.errorCode,
+                            currentLive.errorParams ?? {},
+                            lang
+                          )
+                        : ""}
+                    </span>{" "}
                     <span className="text-rose-200/85">
                       {isEn
                         ? "Fallback values below are explicitly marked as recorded data."

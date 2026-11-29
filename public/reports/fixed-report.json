@@ -1,7 +1,7 @@
 {
   "version": "fixed",
   "runLabel": "Исправленная версия (после фиксов)",
-  "generatedAt": "2026-11-29T14:50:44.754Z",
+  "generatedAt": "2026-11-29T15:32:18.627Z",
   "targetUrl": "http://127.0.0.1:3210/stand/fixed",
   "executionMode": "playwright_live_run",
   "summary": {
@@ -18,7 +18,7 @@
       "title": "Сохранение заявки в серверном хранилище после UI-подтверждения",
       "status": "passed",
       "dataSource": "recorded_playwright",
-      "checkedAt": "2026-11-29T14:50:44.754Z",
+      "checkedAt": "2026-11-29T15:32:18.627Z",
       "expected": "Ожидали 1 заявку в хранилище после баннера «Заявка отправлена»",
       "actual": "Ожидали 1 заявку · Сохранено 1",
       "impact": "Интерфейсный статус совпадает с фактической записью на сервере.",
@@ -35,7 +35,7 @@
         "traceSteps": [
           "Форма отправлена на тестовом стенде (/stand/fixed)",
           "Сайт показал успех («Заявка отправлена»)",
-          "Серверная запись проверена (run fixed_1795963844754_af492821): сохранено 1"
+          "Серверная запись проверена (run fixed_1795966338626_0774b669): сохранено 1"
         ],
         "storageResult": {
           "ok": true,
@@ -49,8 +49,13 @@
       "category": "security",
       "title": "Контракт публичного API (/profile): соответствие белому списку",
       "status": "passed",
+      "reasonCode": "api_contract_ok",
+      "reasonParams": {
+        "route": "/api/stand/fixed/profile",
+        "fields": "id, companyName, plan, contactEmail, createdAt"
+      },
       "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T14:50:46.998Z",
+      "checkedAt": "2026-11-29T15:32:21.607Z",
       "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
       "actual": "JSON-ответ содержит строго разрешённые поля: id, companyName, plan, contactEmail, createdAt",
       "impact": "Утечка внутренних полей через публичный API исключена.",
@@ -68,8 +73,12 @@
       "category": "security",
       "title": "Проверка lockfile-фида зависимостей (minimist)",
       "status": "passed",
+      "reasonCode": "lockfile_ok",
+      "reasonParams": {
+        "version": "1.2.8"
+      },
       "dataSource": "fixture_lockfile",
-      "checkedAt": "2026-11-29T14:50:47.002Z",
+      "checkedAt": "2026-11-29T15:32:21.611Z",
       "expected": "minimist >= 1.2.6",
       "actual": "Зафиксирована актуальная версия minimist@1.2.8",
       "impact": "Известный бюллетень GHSA-xvch-5gv4-984h закрыт.",
@@ -87,8 +96,12 @@
       "category": "params",
       "title": "Атрибуты сессионной cookie (stand_session)",
       "status": "passed",
+      "reasonCode": "cookie_ok",
+      "reasonParams": {
+        "sameSite": "Lax"
+      },
       "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T14:50:47.006Z",
+      "checkedAt": "2026-11-29T15:32:21.642Z",
       "expected": "Set-Cookie для stand_session содержит HttpOnly, Secure и SameSite=Lax/Strict",
       "actual": "Установлены HttpOnly; Secure; SameSite=Lax",
       "impact": "Без HttpOnly, Secure и SameSite клиентский скрипт или сторонний сайт может перехватить сессию или выполнить CSRF-запрос.",
@@ -103,12 +116,14 @@
       "category": "params",
       "title": "Заголовок Content-Security-Policy (CSP)",
       "status": "passed",
+      "reasonCode": "csp_ok",
+      "reasonParams": {},
       "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T14:50:47.006Z",
-      "expected": "Content-Security-Policy включает default-src 'self' и frame-ancestors 'none'",
+      "checkedAt": "2026-11-29T15:32:21.642Z",
+      "expected": "Content-Security-Policy включает default-src 'self' и строго одиночный frame-ancestors 'none'",
       "actual": "Проверены директивы: default-src 'self' и frame-ancestors 'none'",
-      "impact": "При отсутствии default-src 'self' или frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
-      "suggestedFix": "Установить Content-Security-Policy с директивами default-src 'self' и frame-ancestors 'none'.",
+      "impact": "При отсутствии default-src 'self' или строгой директивы frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
+      "suggestedFix": "Установить одну Content-Security-Policy без дубликатов директив: default-src 'self' и строго frame-ancestors 'none'.",
       "evidence": {
         "route": "/stand/fixed",
         "headerSnippet": "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'"
@@ -119,8 +134,12 @@
       "category": "params",
       "title": "Защита от MIME-sniffing (X-Content-Type-Options)",
       "status": "passed",
+      "reasonCode": "nosniff_ok",
+      "reasonParams": {
+        "value": "nosniff"
+      },
       "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T14:50:47.006Z",
+      "checkedAt": "2026-11-29T15:32:21.642Z",
       "expected": "X-Content-Type-Options: nosniff",
       "actual": "X-Content-Type-Options: nosniff",
       "impact": "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",

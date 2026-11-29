@@ -20,6 +20,8 @@ const FALLBACK_ERROR_REPORT = (version: StandVersion, errorMsg: string): AuditRu
       category: "logic",
       title: "Загрузка и валидация сохранённого отчёта",
       status: "inconclusive",
+      reasonCode: "report_corrupt",
+      reasonParams: { error: errorMsg },
       dataSource: "recorded_playwright",
       checkedAt: new Date().toISOString(),
       expected: "Валидный JSON-отчёт прогона стенда",

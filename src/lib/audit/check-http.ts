@@ -1,5 +1,5 @@
 import type { StandVersion } from "../public-contract";
-import type { AuditCheckItem } from "./types";
+import type { AuditCheckItem, AuditReasonCode, AuditReasonParams } from "./types";
 
 export interface HttpHeaderSnapshot {
   route: string;
@@ -19,8 +19,23 @@ function redactCookieHeader(rawCookie: string): string {
   return `${name}=***${rest}`;
 }
 
-function parseCspDirectives(cspRaw: string): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+interface ParsedCspResult {
+  unsupportedMultiPolicy: boolean;
+  directives: Map<string, string[]>;
+  duplicateDirectives: Set<string>;
+}
+
+/**
+ * Parse Content-Security-Policy according to W3C CSP Level 3:
+ * - Comma-separated multiple policies in a single header are treated as ambiguous/unsupported.
+ * - Within one policy, first-directive-wins (§2.2.1), while duplicate checked directives are recorded.
+ */
+function parseCspHeader(cspRaw: string): ParsedCspResult {
+  const directives = new Map<string, string[]>();
+  const duplicateDirectives = new Set<string>();
+  if (cspRaw.includes(",")) {
+    return { unsupportedMultiPolicy: true, directives, duplicateDirectives };
+  }
   const parts = cspRaw
     .split(";")
     .map((p) => p.trim())
@@ -29,9 +44,14 @@ function parseCspDirectives(cspRaw: string): Map<string, string[]> {
     const tokens = part.split(/\s+/).filter(Boolean);
     const name = tokens[0]?.toLowerCase();
     if (!name) continue;
-    map.set(name, tokens.slice(1).map((t) => t.toLowerCase()));
+    const values = tokens.slice(1).map((t) => t.toLowerCase());
+    if (directives.has(name)) {
+      duplicateDirectives.add(name);
+    } else {
+      directives.set(name, values);
+    }
   }
-  return map;
+  return { unsupportedMultiPolicy: false, directives, duplicateDirectives };
 }
 
 export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheckItem[] {
@@ -48,7 +68,10 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
     rawCookies.find((entry) => /^stand_session\s*=/i.test(entry.trim())) ?? null;
 
   let cookieStatus: AuditCheckItem["status"] = "confirmed_issue";
+  let cookieReasonCode: AuditReasonCode = "cookie_missing";
+  let cookieReasonParams: AuditReasonParams = {};
   let cookieActual = "Заголовок Set-Cookie для stand_session отсутствует";
+
   if (targetCookie) {
     const hasHttpOnly = /(^|;\s*)httponly(\s*;|\s*$)/i.test(targetCookie);
     const hasSecure = /(^|;\s*)secure(\s*;|\s*$)/i.test(targetCookie);
@@ -66,13 +89,18 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
 
     if (hasHttpOnly && hasSecure && sameSiteValid) {
       cookieStatus = "passed";
+      cookieReasonCode = "cookie_ok";
       const canonicalSameSite =
         actualSameSite.toLowerCase() === "strict" ? "Strict" : "Lax";
+      cookieReasonParams = { sameSite: canonicalSameSite };
       cookieActual = `Установлены HttpOnly; Secure; SameSite=${canonicalSameSite}`;
     } else {
+      cookieReasonCode = "cookie_missing_flags";
+      cookieReasonParams = { missing: missingFlags.join(", ") };
       cookieActual = `stand_session найдена, не выполнены требования: ${missingFlags.join(", ")}`;
     }
   } else if (rawCookies.length > 0) {
+    cookieReasonCode = "cookie_other_only";
     cookieActual =
       "Set-Cookie присутствует только для других cookie, но отсутствует для целевой stand_session";
   }
@@ -87,6 +115,8 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
     category: "params",
     title: "Атрибуты сессионной cookie (stand_session)",
     status: cookieStatus,
+    reasonCode: cookieReasonCode,
+    reasonParams: cookieReasonParams,
     dataSource: "live_stand_request",
     checkedAt,
     expected: "Set-Cookie для stand_session содержит HttpOnly, Secure и SameSite=Lax/Strict",
@@ -101,48 +131,109 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
     },
   };
 
-  // Strict per-directive CSP verification
+  // Strict W3C CSP3 verification
   const cspRaw = (snapshot.csp || "").trim();
-  const directives = cspRaw ? parseCspDirectives(cspRaw) : new Map<string, string[]>();
-  const defaultSrcTokens = directives.get("default-src") ?? [];
-  const frameAncestorsTokens = directives.get("frame-ancestors") ?? [];
-  const hasDefaultSelf = defaultSrcTokens.includes("'self'");
-  const hasFrameNone = frameAncestorsTokens.includes("'none'");
+  let cspStatus: AuditCheckItem["status"] = "confirmed_issue";
+  let cspReasonCode: AuditReasonCode = "csp_missing";
+  let cspReasonParams: AuditReasonParams = {};
+  let cspActual = "Нарушение CSP: заголовок Content-Security-Policy отсутствует";
 
-  const cspProblems: string[] = [];
-  if (!cspRaw) {
-    cspProblems.push("заголовок Content-Security-Policy отсутствует");
-  } else {
-    if (!directives.has("default-src")) {
-      cspProblems.push("отсутствует директива default-src");
-    } else if (!hasDefaultSelf) {
-      cspProblems.push(`default-src не содержит 'self' (${defaultSrcTokens.join(" ") || "пусто"})`);
-    }
-    if (!directives.has("frame-ancestors")) {
-      cspProblems.push("отсутствует директива frame-ancestors");
-    } else if (!hasFrameNone) {
-      cspProblems.push(
-        `frame-ancestors не содержит 'none' (${frameAncestorsTokens.join(" ") || "пусто"})`
+  if (cspRaw) {
+    const parsed = parseCspHeader(cspRaw);
+    if (parsed.unsupportedMultiPolicy) {
+      cspStatus = "inconclusive";
+      cspReasonCode = "csp_multi_policy";
+      cspActual =
+        "Проверка не завершилась: обнаружено несколько CSP-политик через запятую (неподдерживаемый неоднозначный формат)";
+    } else {
+      const defaultTokens = parsed.directives.get("default-src");
+      const frameTokens = parsed.directives.get("frame-ancestors");
+      const defaultHasNoneWithOthers = Boolean(
+        defaultTokens && defaultTokens.includes("'none'") && defaultTokens.length > 1
       );
+      const frameHasNoneWithOthers = Boolean(
+        frameTokens && frameTokens.includes("'none'") && frameTokens.length > 1
+      );
+      const defaultValid = Boolean(
+        defaultTokens &&
+          defaultTokens.includes("'self'") &&
+          !defaultTokens.includes("*") &&
+          !defaultTokens.includes("'none'")
+      );
+      const frameValid = Boolean(
+        frameTokens && frameTokens.length === 1 && frameTokens[0] === "'none'"
+      );
+      const dupChecked = ["default-src", "frame-ancestors"].filter((d) =>
+        parsed.duplicateDirectives.has(d)
+      );
+
+      if (frameHasNoneWithOthers) {
+        const val = frameTokens!.join(" ");
+        cspStatus = "confirmed_issue";
+        cspReasonCode = "csp_frame_ancestors_conflicting";
+        cspReasonParams = { value: val };
+        cspActual = `Конфликтующие источники в frame-ancestors (${val}): при 'none' допустим только одиночный токен 'none'`;
+      } else if (defaultHasNoneWithOthers) {
+        const val = defaultTokens!.join(" ");
+        cspStatus = "inconclusive";
+        cspReasonCode = "csp_ambiguous_sources";
+        cspReasonParams = { directive: "default-src", value: val };
+        cspActual = `Проверка не завершилась: неоднозначные источники в default-src (${val})`;
+      } else if (dupChecked.length > 0) {
+        if (!frameValid || !defaultValid) {
+          const failedDir = !frameValid ? "frame-ancestors" : "default-src";
+          const failedTokens = !frameValid ? frameTokens : defaultTokens;
+          const effVal = failedTokens ? failedTokens.join(" ") || "<empty>" : "<missing>";
+          cspStatus = "confirmed_issue";
+          cspReasonCode = "csp_duplicate_effective_fail";
+          cspReasonParams = {
+            directive: failedDir,
+            effectiveValue: effVal,
+            duplicates: dupChecked.join(", "),
+          };
+          cspActual = `Повторяющаяся директива (${dupChecked.join(", ")}): действующая по CSP3 первая ${failedDir} = ${effVal} нарушает требование`;
+        } else {
+          cspStatus = "inconclusive";
+          cspReasonCode = "csp_duplicate_directive";
+          cspReasonParams = { directives: dupChecked.join(", ") };
+          cspActual = `Проверка не завершилась: повторяющаяся директива CSP (${dupChecked.join(", ")}) делает политику неоднозначной`;
+        }
+      } else if (!defaultValid || !frameValid) {
+        const problems: string[] = [];
+        const dStr = defaultTokens ? defaultTokens.join(" ") || "<empty>" : "<missing>";
+        const fStr = frameTokens ? frameTokens.join(" ") || "<empty>" : "<missing>";
+        if (!defaultTokens) problems.push("отсутствует default-src");
+        else if (!defaultValid) problems.push(`default-src не равен 'self' (${dStr})`);
+        if (!frameTokens) problems.push("отсутствует frame-ancestors");
+        else if (!frameValid) problems.push(`frame-ancestors не равен 'none' (${fStr})`);
+
+        cspStatus = "confirmed_issue";
+        cspReasonCode = "csp_invalid_directives";
+        cspReasonParams = { defaultSrc: dStr, frameAncestors: fStr };
+        cspActual = `Нарушение CSP: ${problems.join("; ")}`;
+      } else {
+        cspStatus = "passed";
+        cspReasonCode = "csp_ok";
+        cspActual = "Проверены директивы: default-src 'self' и frame-ancestors 'none'";
+      }
     }
   }
 
-  const cspOk = Boolean(cspRaw) && hasDefaultSelf && hasFrameNone;
   const cspCheck: AuditCheckItem = {
     id: "param-csp",
     category: "params",
     title: "Заголовок Content-Security-Policy (CSP)",
-    status: cspOk ? "passed" : "confirmed_issue",
+    status: cspStatus,
+    reasonCode: cspReasonCode,
+    reasonParams: cspReasonParams,
     dataSource: "live_stand_request",
     checkedAt,
-    expected: "Content-Security-Policy включает default-src 'self' и frame-ancestors 'none'",
-    actual: cspOk
-      ? "Проверены директивы: default-src 'self' и frame-ancestors 'none'"
-      : `Нарушение CSP: ${cspProblems.join("; ")}`,
+    expected: "Content-Security-Policy включает default-src 'self' и строго одиночный frame-ancestors 'none'",
+    actual: cspActual,
     impact:
-      "При отсутствии default-src 'self' или frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
+      "При отсутствии default-src 'self' или строгой директивы frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
     suggestedFix:
-      "Установить Content-Security-Policy с директивами default-src 'self' и frame-ancestors 'none'.",
+      "Установить одну Content-Security-Policy без дубликатов директив: default-src 'self' и строго frame-ancestors 'none'.",
     evidence: {
       route: snapshot.route,
       headerSnippet: cspRaw
@@ -151,13 +242,20 @@ export function evaluateHttpParameters(snapshot: HttpHeaderSnapshot): AuditCheck
     },
   };
 
-  const xcto = snapshot.xContentTypeOptions || "";
-  const xctoOk = xcto.trim().toLowerCase() === "nosniff";
+  const xcto = (snapshot.xContentTypeOptions || "").trim();
+  const xctoOk = xcto.toLowerCase() === "nosniff";
+  const xctoReasonCode: AuditReasonCode = xctoOk
+    ? "nosniff_ok"
+    : xcto
+      ? "nosniff_mismatch"
+      : "nosniff_missing";
   const xctoCheck: AuditCheckItem = {
     id: "param-nosniff",
     category: "params",
     title: "Защита от MIME-sniffing (X-Content-Type-Options)",
     status: xctoOk ? "passed" : "confirmed_issue",
+    reasonCode: xctoReasonCode,
+    reasonParams: xcto ? { value: xcto } : {},
     dataSource: "live_stand_request",
     checkedAt,
     expected: "X-Content-Type-Options: nosniff",
@@ -198,17 +296,20 @@ export async function checkLiveHttpParameters(
     });
 
     if (res.status < 200 || res.status >= 300) {
-      const location = res.headers.get("location");
-      const reason =
-        res.status >= 300 && res.status < 400
-          ? `Неожиданный редирект HTTP ${res.status}${location ? ` -> ${location}` : ""}`
-          : `Ошибочный HTTP статус ${res.status}`;
+      const location = res.headers.get("location") ?? undefined;
+      const isRedirect = res.status >= 300 && res.status < 400;
+      const reasonCode: AuditReasonCode = isRedirect ? "http_redirect" : "http_non_2xx";
+      const reason = isRedirect
+        ? `Неожиданный редирект HTTP ${res.status}${location ? ` -> ${location}` : ""}`
+        : `Ошибочный HTTP статус ${res.status}`;
       return [
         {
           id: "param-http-status",
           category: "params",
           title: `HTTP-проверка маршрута ${route}`,
           status: "inconclusive",
+          reasonCode,
+          reasonParams: { route, status: res.status, location },
           dataSource: "live_stand_request",
           checkedAt,
           expected: "HTTP 200 OK с целевого маршрута стенда для проверки заголовков",
@@ -239,17 +340,16 @@ export async function checkLiveHttpParameters(
     });
   } catch (err) {
     const isTimeout = err instanceof Error && err.name === "AbortError";
-    const errMsg = isTimeout
-      ? `Таймаут запроса (${timeoutMs} мс)`
-      : err instanceof Error
-        ? err.message
-        : "Сетевая ошибка";
+    const rawErr = err instanceof Error ? err.message : String(err);
+    const errMsg = isTimeout ? `Таймаут запроса (${timeoutMs} мс)` : rawErr || "Сетевая ошибка";
     return [
       {
         id: "param-http-unreachable",
         category: "params",
         title: `HTTP-проверка маршрута ${route}`,
         status: "inconclusive",
+        reasonCode: isTimeout ? "http_timeout" : "http_unreachable",
+        reasonParams: isTimeout ? { route, timeoutMs } : { route, error: rawErr },
         dataSource: "live_stand_request",
         checkedAt,
         expected: "HTTP 200 со стенда и разбор защитных заголовков",
