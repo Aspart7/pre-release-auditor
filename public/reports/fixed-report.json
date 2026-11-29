@@ -1,0 +1,122 @@
+{
+  "version": "fixed",
+  "runLabel": "Исправленная версия (после фиксов)",
+  "generatedAt": "2026-11-29T12:15:14.754Z",
+  "targetUrl": "http://127.0.0.1:3210/stand/fixed",
+  "executionMode": "playwright_live_run",
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "confirmed_issue": 0,
+    "needs_review": 0,
+    "inconclusive": 0
+  },
+  "checks": [
+    {
+      "id": "logic-lead-persistence",
+      "category": "logic",
+      "title": "Сохранение заявки в серверном хранилище после UI-подтверждения",
+      "status": "passed",
+      "expected": "Ожидали 1 заявку в хранилище после баннера «Заявка отправлена»",
+      "actual": "Ожидали 1 заявку · Сохранено 1",
+      "impact": "Интерфейсный статус совпадает с фактической записью на сервере.",
+      "suggestedFix": "Не требуется: заявка гарантированно сохраняется в хранилище.",
+      "evidence": {
+        "route": "/stand/fixed",
+        "screenshotSrc": "/reports/fixed-stand.png",
+        "pinBoxPct": {
+          "leftPct": 53.2,
+          "topPct": 22.75,
+          "widthPct": 32.97,
+          "heightPct": 6
+        },
+        "traceSteps": [
+          "Форма отправлена (/stand/fixed)",
+          "Сайт показал успех («Заявка отправлена»)",
+          "Серверная запись проверена: сохранено 1"
+        ],
+        "storageResult": {
+          "ok": true,
+          "expectedCount": 1,
+          "actualCount": 1
+        }
+      }
+    },
+    {
+      "id": "sec-api-contract",
+      "category": "security",
+      "title": "Контракт публичного API (/profile): соответствие белому списку",
+      "status": "passed",
+      "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
+      "actual": "Возвращаются строго id, companyName, plan, contactEmail, createdAt",
+      "impact": "Утечка внутренних полей через публичный API исключена.",
+      "suggestedFix": "Не требуется: структура ответа совпадает с контрактом.",
+      "evidence": {
+        "filePath": "src/app/api/stand/fixed/profile/route.ts",
+        "lineRange": "7-13",
+        "codeSnippet": "7:   return NextResponse.json({\n8:     id: \"kf_demo_01\",\n9:     companyName: \"Kaspian Flow (Demo)\",\n10:     plan: \"Growth Sandbox\",\n11:     contactEmail: \"sales@kaspianflow.example\",\n12:     createdAt: \"2026-11-28T10:00:00Z\",\n13:   });",
+        "extraFields": [],
+        "route": "/api/stand/fixed/profile"
+      }
+    },
+    {
+      "id": "sec-lockfile-minimist",
+      "category": "security",
+      "title": "Проверка lockfile-фида зависимостей (minimist)",
+      "status": "passed",
+      "expected": "minimist >= 1.2.6",
+      "actual": "Зафиксирована актуальная версия minimist@1.2.8",
+      "impact": "Известный бюллетень GHSA-xvch-5gv4-984h закрыт.",
+      "suggestedFix": "Не требуется: версия в тестовом lockfile актуальна.",
+      "evidence": {
+        "filePath": "fixtures/fixed-lockfile.json",
+        "packageVersion": "minimist@1.2.8",
+        "advisoryId": "GHSA-xvch-5gv4-984h (patched >= 1.2.6)",
+        "advisoryUrl": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+        "codeSnippet": "\"node_modules/minimist\": {\n  \"version\": \"1.2.8\"\n}"
+      }
+    },
+    {
+      "id": "param-cookie-flags",
+      "category": "params",
+      "title": "Атрибуты сессионной cookie (stand_session)",
+      "status": "passed",
+      "expected": "Set-Cookie содержит HttpOnly, Secure и SameSite=Lax/Strict",
+      "actual": "Установлены HttpOnly; Secure; SameSite=Lax",
+      "impact": "Без HttpOnly и SameSite клиентский скрипт может прочитать cookie или отправить запрос с чужого сайта (XSS/CSRF).",
+      "suggestedFix": "Добавить ; HttpOnly; Secure; SameSite=Lax к сессионной cookie в middleware / Set-Cookie.",
+      "evidence": {
+        "route": "/stand/fixed",
+        "headerSnippet": "Set-Cookie: stand_session=***; Path=/; HttpOnly; Secure; SameSite=Lax"
+      }
+    },
+    {
+      "id": "param-csp",
+      "category": "params",
+      "title": "Заголовок Content-Security-Policy (CSP)",
+      "status": "passed",
+      "expected": "Задан Content-Security-Policy с default-src 'self' и frame-ancestors 'none'",
+      "actual": "Установлен: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';...",
+      "impact": "Браузер не ограничивает загрузку посторонних скриптов и позволяет встраивать страницу в скрытый iframe (кликджекинг).",
+      "suggestedFix": "Включить Content-Security-Policy с default-src 'self' и frame-ancestors 'none'.",
+      "evidence": {
+        "route": "/stand/fixed",
+        "headerSnippet": "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'"
+      }
+    },
+    {
+      "id": "param-nosniff",
+      "category": "params",
+      "title": "Защита от MIME-sniffing (X-Content-Type-Options)",
+      "status": "passed",
+      "expected": "X-Content-Type-Options: nosniff",
+      "actual": "X-Content-Type-Options: nosniff",
+      "impact": "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",
+      "suggestedFix": "Отдавать заголовок X-Content-Type-Options: nosniff на всех маршрутах стенда.",
+      "evidence": {
+        "route": "/stand/fixed",
+        "headerSnippet": "X-Content-Type-Options: nosniff"
+      }
+    }
+  ]
+}

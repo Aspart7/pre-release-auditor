@@ -1,0 +1,125 @@
+{
+  "version": "original",
+  "runLabel": "Исходная версия (до правок)",
+  "generatedAt": "2026-11-29T12:15:12.545Z",
+  "targetUrl": "http://127.0.0.1:3210/stand/original",
+  "executionMode": "playwright_live_run",
+  "summary": {
+    "total": 6,
+    "passed": 0,
+    "confirmed_issue": 6,
+    "needs_review": 0,
+    "inconclusive": 0
+  },
+  "checks": [
+    {
+      "id": "logic-lead-persistence",
+      "category": "logic",
+      "title": "Ложное подтверждение отправки заявки («тихая потеря лида»)",
+      "status": "confirmed_issue",
+      "expected": "Ожидали 1 заявку в хранилище после баннера «Заявка отправлена»",
+      "actual": "Ожидали 1 заявку · Сохранено 0",
+      "impact": "Посетитель видит «Заявка отправлена» и закрывает сайт, а менеджер никогда не получит контакт — прямая потеря обращений.",
+      "suggestedFix": "Вызывать appendLead() в /api/stand/original/leads и возвращать 201 только после записи в хранилище.",
+      "evidence": {
+        "route": "/stand/original",
+        "screenshotSrc": "/reports/original-stand.png",
+        "pinBoxPct": {
+          "leftPct": 53.2,
+          "topPct": 22.75,
+          "widthPct": 32.97,
+          "heightPct": 6
+        },
+        "traceSteps": [
+          "Форма отправлена (/stand/original)",
+          "Сайт показал успех («Заявка отправлена»)",
+          "Серверная запись проверена: сохранено 0"
+        ],
+        "storageResult": {
+          "ok": true,
+          "expectedCount": 1,
+          "actualCount": 0
+        }
+      }
+    },
+    {
+      "id": "sec-api-contract",
+      "category": "security",
+      "title": "Контракт публичного API (/profile): лишние внутренние поля",
+      "status": "confirmed_issue",
+      "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
+      "actual": "Найдены лишние поля в ответе: internalRiskNotes, adminWebhookToken",
+      "impact": "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые токены прямо в публичном JSON.",
+      "suggestedFix": "Явно маппить ответ на белый список PUBLIC_PROFILE_CONTRACT и убрать internalRiskNotes и adminWebhookToken из публичного обработчика.",
+      "evidence": {
+        "filePath": "src/app/api/stand/original/profile/route.ts",
+        "lineRange": "8-16",
+        "codeSnippet": "8:   return NextResponse.json({\n9:     id: \"kf_demo_01\",\n10:     companyName: \"Kaspian Flow (Demo)\",\n11:     plan: \"Growth Sandbox\",\n12:     contactEmail: \"sales@kaspianflow.example\",\n13:     createdAt: \"2026-11-28T10:00:00Z\",\n14:     internalRiskNotes: \"manual-billing-review-tier-2\",\n15:     adminWebhookToken: \"kf_demo_internal_ref_masked_009\",\n16:   });",
+        "extraFields": [
+          "internalRiskNotes",
+          "adminWebhookToken"
+        ],
+        "route": "/api/stand/original/profile"
+      }
+    },
+    {
+      "id": "sec-lockfile-minimist",
+      "category": "security",
+      "title": "Проверка lockfile-фида зависимостей (minimist)",
+      "status": "confirmed_issue",
+      "expected": "minimist >= 1.2.6 (без известных бюллетеней Prototype Pollution)",
+      "actual": "Зафиксирована уязвимая версия minimist@1.2.5 в тестовом lockfile",
+      "impact": "Уязвимость Prototype Pollution (GHSA-xvch-5gv4-984h / CVE-2021-44906) при разборе недоверенных аргументов.",
+      "suggestedFix": "Обновить зависимость в lockfile до minimist >= 1.2.6 (рекомендуемо 1.2.8+).",
+      "evidence": {
+        "filePath": "fixtures/original-lockfile.json",
+        "packageVersion": "minimist@1.2.5",
+        "advisoryId": "GHSA-xvch-5gv4-984h (CVE-2021-44906)",
+        "advisoryUrl": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+        "codeSnippet": "\"node_modules/minimist\": {\n  \"version\": \"1.2.5\"\n}"
+      }
+    },
+    {
+      "id": "param-cookie-flags",
+      "category": "params",
+      "title": "Атрибуты сессионной cookie (stand_session)",
+      "status": "confirmed_issue",
+      "expected": "Set-Cookie содержит HttpOnly, Secure и SameSite=Lax/Strict",
+      "actual": "Cookie найдена, отсутствуют флаги: HttpOnly, Secure, SameSite",
+      "impact": "Без HttpOnly и SameSite клиентский скрипт может прочитать cookie или отправить запрос с чужого сайта (XSS/CSRF).",
+      "suggestedFix": "Добавить ; HttpOnly; Secure; SameSite=Lax к сессионной cookie в middleware / Set-Cookie.",
+      "evidence": {
+        "route": "/stand/original",
+        "headerSnippet": "Set-Cookie: stand_session=***; Path=/"
+      }
+    },
+    {
+      "id": "param-csp",
+      "category": "params",
+      "title": "Заголовок Content-Security-Policy (CSP)",
+      "status": "confirmed_issue",
+      "expected": "Задан Content-Security-Policy с default-src 'self' и frame-ancestors 'none'",
+      "actual": "Заголовок Content-Security-Policy отсутствует",
+      "impact": "Браузер не ограничивает загрузку посторонних скриптов и позволяет встраивать страницу в скрытый iframe (кликджекинг).",
+      "suggestedFix": "Включить Content-Security-Policy с default-src 'self' и frame-ancestors 'none'.",
+      "evidence": {
+        "route": "/stand/original",
+        "headerSnippet": "Content-Security-Policy: <missing>"
+      }
+    },
+    {
+      "id": "param-nosniff",
+      "category": "params",
+      "title": "Защита от MIME-sniffing (X-Content-Type-Options)",
+      "status": "confirmed_issue",
+      "expected": "X-Content-Type-Options: nosniff",
+      "actual": "Заголовок X-Content-Type-Options отсутствует",
+      "impact": "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",
+      "suggestedFix": "Отдавать заголовок X-Content-Type-Options: nosniff на всех маршрутах стенда.",
+      "evidence": {
+        "route": "/stand/original",
+        "headerSnippet": "X-Content-Type-Options: <missing>"
+      }
+    }
+  ]
+}
