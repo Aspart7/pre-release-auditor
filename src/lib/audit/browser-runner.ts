@@ -1,16 +1,18 @@
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import serverlessChromium from "@sparticuz/chromium";
-import { chromium, type Browser, type BrowserContext } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Request } from "playwright-core";
 import { browserDisplayAddress, browserNavigationPath } from "./browser-scope";
-import type { BrowserIssue, BrowserPageResult } from "./browser-types";
+import type { BrowserIssue, BrowserPageResult, BrowserSkippedRequest, BrowserSkipReason } from "./browser-types";
 import type { BrowserHttpResponse } from "./browser-http";
 import { isStatefulPublicPath } from "./public-markup";
+import { observeBrowserLoad } from "./browser-observations";
 
 type Transport = (url: URL, signal: AbortSignal, method: "GET" | "HEAD", limit: number) => Promise<BrowserHttpResponse>;
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const PAGE_BYTES = 12 * 1024 * 1024;
 const REQUEST_LIMIT = 65;
+const MAX_SKIP_DETAILS = 80;
 const OBSERVED_RESOURCES = new Set(["script", "stylesheet", "image", "font", "document", "fetch", "xhr", "media"]);
 const PUBLIC_PAGE_ASSETS = new Set(["script", "stylesheet", "image", "font"]);
 
@@ -83,12 +85,24 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   const target = new URL(path, origin);
   let context: BrowserContext | null = null;
   const issues = new Map<string, BrowserIssue>();
+  const skippedDetails: BrowserSkippedRequest[] = [];
   const add = (issue: BrowserIssue) => {
     if (issues.size < 20) issues.set(JSON.stringify(issue), issue);
   };
   const result: BrowserPageResult = {
     path, finalAddress: browserDisplayAddress(target.href), status: null,
-    links: [], issues: [], skippedRequests: 0, limited: false,
+    links: [], issues: [], skippedRequests: 0, skippedDetails, limited: false,
+  };
+  const skip = (reason: BrowserSkipReason, url: string, method: string, type: string) => {
+    result.skippedRequests++;
+    if (skippedDetails.length < MAX_SKIP_DETAILS) {
+      skippedDetails.push({
+        reason,
+        address: browserDisplayAddress(url).replace(/[A-Za-z0-9_-]{56,}/g, "[id]").slice(0, 512),
+        method,
+        type,
+      });
+    }
   };
   let requested = 0;
   let transferred = 0;
@@ -102,45 +116,80 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   try {
     context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
     await context.routeWebSocket("**/*", async (socket) => {
-      result.skippedRequests++;
+      skip("websocket", socket.url(), "GET", "websocket");
       await socket.close();
     });
     const page = await context.newPage();
+    const readObservations = await observeBrowserLoad(page);
+    const attempted = new WeakSet<Request>();
+    const stoppedByAuditor = new WeakSet<Request>();
+    page.on("requestfailed", (request) => {
+      if (request.isNavigationRequest() || !attempted.has(request) || stoppedByAuditor.has(request)) return;
+      const address = browserDisplayAddress(request.url());
+      if (address && OBSERVED_RESOURCES.has(request.resourceType())) {
+        add({ kind: "resource_failed", address, detail: displayError(request.failure()?.errorText ?? "") });
+      }
+    });
     context.on("page", (popup) => { if (popup !== page) void popup.close().catch(() => undefined); });
     page.on("pageerror", (error) => add({
       kind: "javascript", address: publicPreview ? result.finalAddress : browserDisplayAddress(page.url()) || result.finalAddress,
       detail: displayError(error.message || error.name) + errorLocation(error, origin),
     }));
+    page.on("console", (entry) => {
+      const content = entry.text();
+      const mixedContent = /^Mixed Content:/i.test(content);
+      if ((!mixedContent && entry.type() !== "error") || /^Failed to load resource\b/i.test(content)) return;
+      const { url, lineNumber, columnNumber } = entry.location();
+      const address = browserDisplayAddress(url);
+      if (!mixedContent && (!address || new URL(address).origin !== origin.origin)) return;
+      add({
+        kind: mixedContent ? "mixed_content" : "console",
+        address: address || result.finalAddress,
+        detail: displayError(content) + (address ? " · " + (lineNumber + 1) + ":" + (columnNumber + 1) : ""),
+      });
+    });
     page.on("dialog", (dialog) => { void dialog.dismiss().catch(() => undefined); });
 
     await context.route("**/*", async (route) => {
       const request = route.request();
+      const stopRequest = () => {
+        stoppedByAuditor.add(request);
+        return route.abort().catch(() => undefined);
+      };
       const url = new URL(request.url());
       const method = request.method();
+      const readMethod = method === "GET" || method === "HEAD" ? method : null;
       let navigation = request.isNavigationRequest();
       if (navigation) {
         try { navigation = request.frame() === page.mainFrame(); } catch {}
       }
-      const pathInScope = navigation ? navigationPaths.has(url.pathname) : PUBLIC_PAGE_ASSETS.has(request.resourceType());
-      const permitted = url.origin === origin.origin && !url.username && !url.password &&
-        (method === "GET" || method === "HEAD") &&
-        (!navigation || browserNavigationPath(url.href, origin) !== null) &&
-        (!publicPreview || (pathInScope && !isStatefulPublicPath(url.pathname)));
-      if (!permitted || requested >= requestLimit || transferred >= pageBytes || deadline.aborted) {
-        result.skippedRequests++;
-        result.limited ||= permitted;
+      const type = request.resourceType();
+      const reason: BrowserSkipReason | null =
+        url.origin !== origin.origin ? "outside_origin" :
+          url.username || url.password ? "credentials" :
+          !readMethod ? "method" :
+          navigation && (!browserNavigationPath(url.href, origin) || (publicPreview && !navigationPaths.has(url.pathname))) ? "navigation_scope" :
+          publicPreview && !navigation && !PUBLIC_PAGE_ASSETS.has(type) ? "request_type" :
+          publicPreview && isStatefulPublicPath(url.pathname) ? "action_path" : null;
+      const budgetReason = deadline.aborted ? "deadline" :
+        requested >= requestLimit ? "request_budget" : transferred >= pageBytes ? "byte_budget" : null;
+      const skipped = reason ?? budgetReason;
+      if (skipped || !readMethod) {
+        skip(skipped ?? "method", url.href, method, type);
+        result.limited ||= reason === null;
         skippedNavigation ||= navigation;
-        await route.abort().catch(() => undefined);
+        await stopRequest();
         return;
       }
       requested++;
+      attempted.add(request);
       const address = browserDisplayAddress(url.href);
       try {
-        const response = await transport(url, AbortSignal.any([deadline, AbortSignal.timeout(3600)]), method, resourceLimit);
+        const response = await transport(url, AbortSignal.any([deadline, AbortSignal.timeout(3600)]), readMethod, resourceLimit);
         if (response.body.length + transferred > pageBytes) {
           result.limited = true;
-          result.skippedRequests++;
-          await route.abort().catch(() => undefined);
+          skip("byte_budget", url.href, method, type);
+          await stopRequest();
           return;
         }
         transferred += response.body.length;
@@ -149,8 +198,8 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
           result.finalAddress = address;
           if (/^attachment(?:;|$)/i.test(response.headers["content-disposition"] ?? "")) {
             skippedNavigation = true;
-            result.skippedRequests++;
-            await route.abort().catch(() => undefined);
+            skip("download", url.href, method, type);
+            await stopRequest();
             return;
           }
         }
@@ -162,9 +211,9 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
           if (next.origin !== origin.origin || next.username || next.password ||
               (navigation && browserNavigationPath(next.href, origin) === null) ||
               (publicPreview && isStatefulPublicPath(next.pathname))) {
-            result.skippedRequests++;
+            skip("redirect_scope", next.href, method, type);
             skippedNavigation ||= navigation;
-            await route.abort().catch(() => undefined);
+            await stopRequest();
             return;
           }
           if (publicPreview && navigation) navigationPaths.add(next.pathname);
@@ -173,11 +222,11 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
       } catch (cause) {
         if (cause instanceof Error && cause.message === "response_limit") {
           result.limited = true;
-          result.skippedRequests++;
+          skip("resource_size", url.href, method, type);
         } else if (!navigation && OBSERVED_RESOURCES.has(request.resourceType()) && !page.isClosed()) {
           add({ kind: "resource_failed", address });
         }
-        await route.abort().catch(() => undefined);
+        await stopRequest();
       }
     });
 
@@ -187,6 +236,19 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
       if (result.status && result.status >= 200 && result.status < 300) {
         await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
         await page.waitForTimeout(450);
+        const observed = await readObservations();
+        if (observed) {
+          result.metrics = observed.metrics;
+          for (const item of observed.policy) {
+            const blocked = browserDisplayAddress(item.blocked);
+            add({
+              kind: "csp",
+              address: blocked || result.finalAddress,
+              detail: item.directive + " · " + item.disposition,
+              requiresConfirmation: item.disposition !== "enforce" || undefined,
+            });
+          }
+        }
         const rendered = new URL(page.url());
         if (!publicPreview && rendered.origin === origin.origin) {
           result.finalAddress = browserDisplayAddress(rendered.href);
@@ -205,7 +267,10 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   } finally {
     await context?.close().catch(() => undefined);
   }
-  result.issues = [...issues.values()];
+  result.issues = [...issues.values()].map((issue) =>
+    (issue.kind === "javascript" || issue.kind === "console") && (result.limited || result.skippedRequests > 0)
+      ? { ...issue, requiresConfirmation: true }
+      : issue);
   return result;
 }
 

@@ -20,6 +20,7 @@ export function browserNavigationPath(value: string, from: URL): string | null {
 export function browserDisplayAddress(url: string): string {
   try {
     const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
     return parsed.origin + parsed.pathname;
   } catch {
     return "";
