@@ -1,7 +1,7 @@
 {
   "version": "original",
   "runLabel": "Исходная версия (до правок)",
-  "generatedAt": "2026-11-29T15:32:14.762Z",
+  "generatedAt": "2026-11-29T17:19:21.146Z",
   "targetUrl": "http://127.0.0.1:3210/stand/original",
   "executionMode": "playwright_live_run",
   "summary": {
@@ -18,7 +18,7 @@
       "title": "Ложное подтверждение отправки заявки («тихая потеря лида»)",
       "status": "confirmed_issue",
       "dataSource": "recorded_playwright",
-      "checkedAt": "2026-11-29T15:32:14.762Z",
+      "checkedAt": "2026-11-29T17:19:21.146Z",
       "expected": "Ожидали 1 заявку в хранилище после баннера «Заявка отправлена»",
       "actual": "Ожидали 1 заявку · Сохранено 0",
       "impact": "Посетитель видит «Заявка отправлена» и закрывает сайт, а менеджер никогда не получит контакт — прямая потеря обращений.",
@@ -35,7 +35,7 @@
         "traceSteps": [
           "Форма отправлена на тестовом стенде (/stand/original)",
           "Сайт показал успех («Заявка отправлена»)",
-          "Серверная запись проверена (run original_1795966334762_f703648f): сохранено 0"
+          "Серверная запись проверена (run original_1795972761146_de9d2650): сохранено 0"
         ],
         "storageResult": {
           "ok": true,
@@ -54,8 +54,8 @@
         "route": "/api/stand/original/profile",
         "fields": "internalRiskNotes, adminWebhookToken"
       },
-      "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T15:32:18.335Z",
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.157Z",
       "expected": "Только разрешённые поля контракта: id, companyName, plan, contactEmail, createdAt",
       "actual": "Найдены лишние поля в JSON-ответе: internalRiskNotes, adminWebhookToken",
       "impact": "Любой анонимный клиент или парсер получает внутренние служебные заметки и закрытые поля прямо в публичном JSON.",
@@ -82,7 +82,7 @@
         "advisory": "GHSA-xvch-5gv4-984h"
       },
       "dataSource": "fixture_lockfile",
-      "checkedAt": "2026-11-29T15:32:18.381Z",
+      "checkedAt": "2026-11-29T17:19:24.190Z",
       "expected": "minimist >= 1.2.6 (без известных бюллетеней Prototype Pollution)",
       "actual": "Зафиксирована уязвимая версия minimist@1.2.5 в тестовом lockfile",
       "impact": "Уязвимость Prototype Pollution (GHSA-xvch-5gv4-984h / CVE-2021-44906) при разборе недоверенных аргументов.",
@@ -104,8 +104,8 @@
       "reasonParams": {
         "missing": "HttpOnly, Secure, SameSite"
       },
-      "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T15:32:18.430Z",
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
       "expected": "Set-Cookie для stand_session содержит HttpOnly, Secure и SameSite=Lax/Strict",
       "actual": "stand_session найдена, не выполнены требования: HttpOnly, Secure, SameSite",
       "impact": "Без HttpOnly, Secure и SameSite клиентский скрипт или сторонний сайт может перехватить сессию или выполнить CSRF-запрос.",
@@ -122,8 +122,8 @@
       "status": "confirmed_issue",
       "reasonCode": "csp_missing",
       "reasonParams": {},
-      "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T15:32:18.430Z",
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
       "expected": "Content-Security-Policy включает default-src 'self' и строго одиночный frame-ancestors 'none'",
       "actual": "Нарушение CSP: заголовок Content-Security-Policy отсутствует",
       "impact": "При отсутствии default-src 'self' или строгой директивы frame-ancestors 'none' снижается защита от XSS и кликджекинга через iframe.",
@@ -140,8 +140,8 @@
       "status": "confirmed_issue",
       "reasonCode": "nosniff_missing",
       "reasonParams": {},
-      "dataSource": "live_stand_request",
-      "checkedAt": "2026-11-29T15:32:18.430Z",
+      "dataSource": "recorded_playwright",
+      "checkedAt": "2026-11-29T17:19:24.213Z",
       "expected": "X-Content-Type-Options: nosniff",
       "actual": "Заголовок X-Content-Type-Options отсутствует",
       "impact": "Браузер может ошибочно интерпретировать текстовый ответ как исполняемый скрипт.",

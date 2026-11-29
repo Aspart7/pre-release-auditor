@@ -11,6 +11,12 @@ import {
 import { checkLiveHttpParameters, evaluateHttpParameters } from "../src/lib/audit/check-http";
 import { evaluateLeadLogicCheck } from "../src/lib/audit/check-logic";
 import { formatLiveSyncError, localizeCheckForDisplay } from "../src/lib/audit/i18n";
+import {
+  deriveLiveSyncBannerState,
+  normalizeRecordedChecks,
+  resolveDisplayedChecks,
+  shouldAcceptLiveResponse,
+} from "../src/lib/audit/live-sync";
 import { loadRecordedReport } from "../src/lib/audit/load-reports";
 import { validateAuditReport, validateLiveApiResponse } from "../src/lib/audit/schema";
 import { summarizeChecks } from "../src/lib/audit/types";
@@ -389,5 +395,104 @@ describe("Pre-release Auditor Core & Credibility Checks", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("normalizes recorded report sources, rejects stale/mismatched live responses, and distinguishes partial-inconclusive runs", () => {
+    const mockRecorded = [
+      {
+        id: "logic-lead-persistence",
+        category: "logic" as const,
+        title: "Logic",
+        status: "confirmed_issue" as const,
+        dataSource: "recorded_playwright" as const,
+        checkedAt: "2026-11-29T10:00:00Z",
+        expected: "1",
+        actual: "0",
+        impact: "loss",
+        suggestedFix: "fix",
+        evidence: {},
+      },
+      {
+        id: "sec-lockfile-minimist",
+        category: "security" as const,
+        title: "Lockfile",
+        status: "confirmed_issue" as const,
+        dataSource: "fixture_lockfile" as const,
+        checkedAt: "2026-11-29T10:00:01Z",
+        expected: ">=1.2.6",
+        actual: "1.2.5",
+        impact: "cve",
+        suggestedFix: "bump",
+        evidence: {},
+      },
+      {
+        id: "param-csp",
+        category: "params" as const,
+        title: "CSP",
+        status: "confirmed_issue" as const,
+        dataSource: "live_stand_request" as const,
+        checkedAt: "2026-11-29T10:00:02Z",
+        expected: "csp",
+        actual: "missing",
+        impact: "xss",
+        suggestedFix: "add",
+        evidence: {},
+      },
+    ];
+
+    const normalized = normalizeRecordedChecks(mockRecorded);
+    expect(normalized[0]?.dataSource).toBe("recorded_playwright");
+    expect(normalized[1]?.dataSource).toBe("fixture_lockfile");
+    expect(normalized[2]?.dataSource).toBe("recorded_playwright");
+    expect(normalized[2]?.checkedAt).toBe("2026-11-29T10:00:02Z");
+
+    // Stale sequence & mismatched stand version must both be rejected
+    expect(
+      shouldAcceptLiveResponse({
+        latestSeqForVersion: 4,
+        responseSeq: 2,
+        requestedVersion: "original",
+        responseVersion: "original",
+      })
+    ).toBe(false);
+    expect(
+      shouldAcceptLiveResponse({
+        latestSeqForVersion: 4,
+        responseSeq: 4,
+        requestedVersion: "original",
+        responseVersion: "fixed",
+      })
+    ).toBe(false);
+    expect(
+      shouldAcceptLiveResponse({
+        latestSeqForVersion: 4,
+        responseSeq: 4,
+        requestedVersion: "original",
+        responseVersion: "original",
+      })
+    ).toBe(true);
+
+    // Partial inconclusive check distinguishes "response received" vs "all completed"
+    const partialLive = {
+      status: "live" as const,
+      version: "fixed" as const,
+      checks: [
+        { ...normalized[1]!, status: "passed" as const },
+        { ...normalized[2]!, status: "inconclusive" as const, dataSource: "live_stand_request" as const },
+      ],
+    };
+    const shown = resolveDisplayedChecks({
+      baseChecks: normalized,
+      liveState: partialLive,
+      activeVersion: "fixed",
+    });
+    const banner = deriveLiveSyncBannerState({
+      liveState: partialLive,
+      activeVersion: "fixed",
+      displayedChecks: shown,
+    });
+    expect(banner.kind).toBe("live_partial");
+    expect(banner.inconclusiveCount).toBe(1);
+    expect(summarizeChecks(shown).inconclusive).toBe(1);
   });
 });

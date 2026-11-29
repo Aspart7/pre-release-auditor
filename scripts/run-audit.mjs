@@ -228,7 +228,12 @@ export async function runForVersion(browser, version, { writePublicReport = true
     throw new Error(`Live audit endpoint failed for ${version}: HTTP ${liveRes.status}`);
   }
   const liveJson = await liveRes.json();
-  const checks = [logicCheck, ...liveJson.checks];
+  const recordedLiveSlice = liveJson.checks.map((item) => ({
+    ...item,
+    dataSource:
+      item.dataSource === "fixture_lockfile" ? "fixture_lockfile" : "recorded_playwright",
+  }));
+  const checks = [logicCheck, ...recordedLiveSlice];
   const report = {
     version,
     runLabel:

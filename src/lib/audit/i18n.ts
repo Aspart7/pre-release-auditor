@@ -26,14 +26,14 @@ export const AUDITOR_STATUS_LABELS: Record<AuditorLang, Record<AuditStatus, stri
 
 export const DATA_SOURCE_LABELS: Record<AuditorLang, Record<AuditDataSource, string>> = {
   ru: {
-    recorded_playwright: "Запись Playwright-прогона",
+    recorded_playwright: "Запись теста",
     live_stand_request: "Текущий запрос к стенду",
     fixture_lockfile: "Тестовый lockfile",
   },
   en: {
-    recorded_playwright: "Recorded Playwright run",
-    live_stand_request: "Live request to stand",
-    fixture_lockfile: "Test lockfile fixture",
+    recorded_playwright: "Recorded run",
+    live_stand_request: "Live stand check",
+    fixture_lockfile: "Test lockfile",
   },
 };
 
@@ -403,40 +403,40 @@ function buildEnByReasonCode(
     case "logic_silent_loss":
       return {
         title: "False submit confirmation (silent lead loss)",
-        expected: "Expected 1 lead saved in isolated storage after “Заявка отправлена” banner",
-        actual: "Expected 1 lead · Saved 0",
+        expected: "1 lead saved in isolated storage after the green confirmation banner",
+        actual: "The form said the request was sent. The server saved nothing (0).",
         impact: "Visitors see a green confirmation and close the tab while zero records reach storage — direct lead loss.",
         fix: "Persist via appendLead() in the leads handler and return 201 only after storage write succeeds.",
         traceSteps: [
-          "Form submitted on Kaspian Flow stand (Playwright)",
-          `Site showed green confirmation (“${pStr(p, "bannerText", "Заявка отправлена")}”)`,
-          "Isolated storage verified: 0 leads saved",
+          "Form submitted on Kaspian Flow test stand (Playwright)",
+          `Site showed green confirmation (“Request sent” / “${pStr(p, "bannerText", "Заявка отправлена")}”)`,
+          "Isolated storage verified: 0 requests saved",
         ],
       };
     case "logic_duplicates":
       return {
         title: "Duplicate records after single form submission",
         expected: "Exactly 1 lead record after submitting the form once",
-        actual: `Duplicates detected · Saved ${pStr(p, "count")} leads instead of 1`,
+        actual: `Duplicates detected · Saved ${pStr(p, "count")} requests instead of 1`,
         impact: "Duplicate leads corrupt CRM pipelines and trigger redundant notifications.",
         fix: "Enforce submission idempotency and disable repeat submit while request is in flight.",
         traceSteps: [
-          "Form submitted on Kaspian Flow stand (Playwright)",
-          `Site showed green confirmation (“${pStr(p, "bannerText", "Заявка отправлена")}”)`,
+          "Form submitted on Kaspian Flow test stand (Playwright)",
+          `Site showed green confirmation (“Request sent” / “${pStr(p, "bannerText", "Заявка отправлена")}”)`,
           `Isolated storage verified: ${pStr(p, "count")} duplicate records`,
         ],
       };
     case "logic_ok":
       return {
         title: "Lead persisted in storage after UI confirmation",
-        expected: "Expected 1 lead saved in isolated storage after “Заявка отправлена” banner",
-        actual: "Expected 1 lead · Saved 1",
+        expected: "1 lead saved in isolated storage matching UI confirmation",
+        actual: "After the fix, the server saved 1 request.",
         impact: "The UI confirmation matches the stored record count on the server.",
         fix: "No fix needed: lead submission is persisted cleanly.",
         traceSteps: [
-          "Form submitted on Kaspian Flow stand (Playwright)",
-          `Site showed green confirmation (“${pStr(p, "bannerText", "Заявка отправлена")}”)`,
-          "Isolated storage verified: exactly 1 lead saved",
+          "Form submitted on Kaspian Flow test stand (Playwright)",
+          `Site showed green confirmation (“Request sent” / “${pStr(p, "bannerText", "Заявка отправлена")}”)`,
+          "Isolated storage verified: 1 request saved",
         ],
       };
     case "report_corrupt":
