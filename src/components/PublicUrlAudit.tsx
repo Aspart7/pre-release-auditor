@@ -16,6 +16,11 @@ const copy = {
     submit: "Проверить страницу",
     preparing: "Загружаем форму…",
     checking: "Проверяем ответ сервера, ссылки и файлы…",
+    examples: "Попробовать",
+    demoBefore: "Демо с ошибками",
+    demoAfter: "Демо после правок",
+    scopeTitle: "Что входит в проверку",
+    scopeBody: "Проверяем ответ страницы, часть ссылок и файлов с того же сайта, настройки ответа и загрузку страницы в браузере. Вход в аккаунт и отправка форм доступны для демонстрации на тестовом стенде.",
     hint: "Публичный HTTP или HTTPS. Параметры адреса и фрагмент исключаются из проверки и ссылки на отчёт.",
     errors: {
       invalid_url: "Введите корректный адрес, например example.com.",
@@ -34,6 +39,11 @@ const copy = {
     submit: "Check page",
     preparing: "Loading the form…",
     checking: "Checking the server response, links, and files…",
+    examples: "Try an example",
+    demoBefore: "Demo with bugs",
+    demoAfter: "Demo after fixes",
+    scopeTitle: "What the audit covers",
+    scopeBody: "We check the page response, a sample of links and files from its site, response settings, and browser loading. Sign-in and form submission are outside the public check. The demo shows controlled form testing.",
     hint: "Use a public HTTP or HTTPS URL. Query parameters and the fragment are left out of the run and report link.",
     errors: {
       invalid_url: "Enter a valid address, such as example.com.",
@@ -91,14 +101,18 @@ export function PublicUrlAudit({ lang, run, onStart }: {
     return () => controller.abort();
   }, [runId, target]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function start(input: string) {
     if (!ready || pending) return;
-    const url = reportTarget(value);
+    const url = reportTarget(input);
     setInvalid(!url);
     if (!url) return;
     onStart({ id: crypto.randomUUID(), url });
     setDraft(null);
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    start(value);
   }
 
   function openVerifiedAudit() {
@@ -134,8 +148,21 @@ export function PublicUrlAudit({ lang, run, onStart }: {
           {pending && <p role="status" className="text-sm text-[#D8D3C9]">{t.checking}</p>}
           {error && <p role="alert" className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-200">{t.errors[error] ?? t.errors.connection_error}</p>}
         </form>
+        <nav aria-label={t.examples} className="mt-4 flex flex-wrap gap-2 text-xs">
+          <span className="self-center text-[#B5B1A7]">{t.examples}</span>
+          <button type="button" disabled={!ready || pending} onClick={() => start("https://kz.globbing.com/ru")}
+            className="min-h-9 rounded-lg border border-white/20 px-3 font-semibold hover:border-[#FFB45B] disabled:opacity-60">Globbing</button>
+          {([["original", t.demoBefore], ["fixed", t.demoAfter]] as const).map(([version, label]) =>
+            <a key={version} href={"/?lang=" + lang + "&demo=1&version=" + version}
+              className="inline-flex min-h-9 items-center rounded-lg border border-white/20 px-3 font-semibold hover:border-[#FFB45B]">{label}</a>
+          )}
+        </nav>
+        <details className="mt-3 text-xs leading-relaxed text-[#B5B1A7]">
+          <summary className="cursor-pointer font-semibold text-[#D8D3C9]">{t.scopeTitle}</summary>
+          <p className="mt-2">{t.scopeBody}</p>
+        </details>
       </div>
-      {result?.ok && <PublicUrlReport key={result.id} report={result.report}
+      {result?.ok && <PublicUrlReport key={result.id} runId={result.id} report={result.report}
         lang={lang} onDeepAudit={openVerifiedAudit} />}
       <div className="mt-6">
         <BrowserSiteAudit lang={lang} initialUrl={target ?? value} />
