@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:report": "node scripts/test-report-ux.mjs",
     "audit:run": "node scripts/run-audit.mjs"
   },
   "dependencies": {

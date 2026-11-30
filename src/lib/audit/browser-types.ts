@@ -7,6 +7,20 @@ export interface BrowserIssue {
   status?: number;
 }
 
+export type BrowserAuditStage = "opening" | "resources" | "errors" | "screenshots";
+export const BROWSER_AUDIT_STAGES: readonly BrowserAuditStage[] = ["opening", "resources", "errors", "screenshots"];
+export interface BrowserScreenshot {
+  width: number;
+  height: number;
+  data: string;
+}
+export interface RenderedPageChecks {
+  formsWithoutControls: number;
+  missingAnchors: string[];
+  domReadyMs: number | null;
+  loadMs: number | null;
+}
+
 export interface BrowserPageResult {
   path: string;
   finalAddress: string;
@@ -15,6 +29,8 @@ export interface BrowserPageResult {
   issues: BrowserIssue[];
   skippedRequests: number;
   limited: boolean;
+  renderedChecks?: RenderedPageChecks;
+  screenshots?: { desktop?: BrowserScreenshot; mobile?: BrowserScreenshot };
 }
 
 export type BrowserAuditError =
@@ -35,3 +51,7 @@ export type BrowserApiResponse =
 export type PublicBrowserResponse =
   | { ok: true; page: BrowserPageResult }
   | { ok: false; error: Exclude<BrowserAuditError, "proof_missing"> };
+
+export type BrowserProgressEvent =
+  | { stage: BrowserAuditStage }
+  | { result: PublicBrowserResponse };

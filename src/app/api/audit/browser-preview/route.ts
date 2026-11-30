@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readBrowserResponse } from "@/lib/audit/browser-http";
 import { auditPublicBrowserPage } from "@/lib/audit/browser-runner";
 import { browserNavigationPath } from "@/lib/audit/browser-scope";
-import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
+import type { BrowserAuditStage, BrowserProgressEvent, PublicBrowserResponse } from "@/lib/audit/browser-types";
 import { parsePublicTarget, PublicAuditError, resolvePublicAddress } from "@/lib/audit/public-page";
 
 export const runtime = "nodejs";
@@ -49,20 +49,40 @@ export async function POST(request: Request) {
     return respond({ ok: false, error: error instanceof PublicAuditError && error.code === "restricted_url" ? "restricted_url" : "invalid_url" }, 400);
   }
   const origin = new URL(url.origin);
-  const path = browserNavigationPath(url.href, origin);
-  if (!path) return respond({ ok: false, error: "restricted_url" }, 400);
+  const targetPath = browserNavigationPath(url.href, origin);
+  if (!targetPath) return respond({ ok: false, error: "restricted_url" }, 400);
+  const path = targetPath;
   if (!reserve(request, url.hostname)) return respond({ ok: false, error: "busy" }, 429);
-  try {
-    const address = await resolvePublicAddress(origin, AbortSignal.timeout(3000));
-    const page = await auditPublicBrowserPage(origin, path, (target, deadline, method, bytes) =>
-      readBrowserResponse(target, address, deadline, method, bytes));
-    return respond({ ok: true, page });
-  } catch (error) {
-    if (error instanceof PublicAuditError && error.code === "restricted_url") {
-      return respond({ ok: false, error: "restricted_url" }, 400);
+  async function check(progress?: (stage: BrowserAuditStage) => void): Promise<PublicBrowserResponse> {
+    try {
+      const address = await resolvePublicAddress(origin, AbortSignal.timeout(3000));
+      const page = await auditPublicBrowserPage(origin, path, (target, deadline, method, bytes) =>
+        readBrowserResponse(target, address, deadline, method, bytes), progress);
+      return page.status === null ? { ok: false, error: "browser_unavailable" } : { ok: true, page };
+    } catch (error) {
+      if (error instanceof PublicAuditError && error.code === "restricted_url") {
+        return { ok: false, error: "restricted_url" };
+      }
+      return { ok: false, error: "browser_unavailable" };
+    } finally {
+      running = false;
     }
-    return respond({ ok: false, error: "browser_unavailable" }, 503);
-  } finally {
-    running = false;
   }
+  if (request.headers.get("accept") !== "application/x-ndjson") {
+    const data = await check();
+    return respond(data, data.ok ? 200 : data.error === "restricted_url" ? 400 : 503);
+  }
+  let canceled = false;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: BrowserProgressEvent) => {
+        if (!canceled) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+      };
+      send({ result: await check((stage) => send({ stage })) });
+      if (!canceled) controller.close();
+    },
+    cancel() { canceled = true; },
+  });
+  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform" } });
 }

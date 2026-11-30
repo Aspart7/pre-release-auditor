@@ -1,138 +1,135 @@
 import type { AuditorLang } from "@/lib/audit/i18n";
-import type { PublicPageFinding, PublicPageReport, SecurityCheck, SecurityCheckId } from "@/lib/audit/public-page-types";
+import type { BrowserIssue } from "@/lib/audit/browser-types";
+import type { PublicPageFinding, SecurityCheck } from "@/lib/audit/public-page-types";
+import { BrowserIssueList } from "@/components/BrowserSiteAudit";
 
-type Explanation = [title: string, meaning: string, fix: string];
-const findingCopy: Record<AuditorLang, Record<PublicPageFinding["kind"], Explanation>> = {
+type Explanation = [title: string, fix: string];
+const findingsCopy: Record<AuditorLang, Record<PublicPageFinding["kind"], Explanation>> = {
   ru: {
-    page_error: ["Страница вернула неожиданный ответ", "По этому адресу сервер вернул указанный ниже статус.", "Проверьте адрес и настройки маршрута. При ошибке 5xx откройте серверные логи для этого запроса."],
-    broken_link: ["Ссылка ведёт на страницу с ошибкой", "Сервер назначения сообщил, что страница отсутствует или вернул ошибку.", "Обновите адрес ссылки. Если страница нужна, восстановите её или настройте перенаправление на актуальный адрес."],
-    broken_asset: ["Запрос к файлу завершился ошибкой", "Сервер вернул ошибку для файла, на который ссылается страница.", "Проверьте путь к файлу и убедитесь, что он опубликован. При 5xx проверьте логи сервера."],
-    bad_asset_type: ["Вместо файла пришла HTML-страница", "По адресу скрипта, стилей или изображения сервер отдаёт HTML.", "Исправьте путь к ресурсу и настройку маршрутов, чтобы он отдавал сам файл."],
-    missing_anchor: ["Ссылка ведёт к отсутствующему разделу", "В проверенной разметке нет элемента с таким идентификатором.", "Исправьте часть адреса после # или добавьте этот id нужному разделу. Если раздел создаётся скриптом, проверьте переход в браузере."],
-    empty_link: ["У ссылки пустой адрес", "Нажатие может просто открыть текущую страницу заново.", "Укажите страницу или раздел назначения. Для действия на странице используйте кнопку."],
-    missing_submit: ["В разметке формы не видно кнопки отправки", "Возможно, отправкой управляет скрипт. Стоит проверить, как пользователь завершает действие.", "Пройдите форму в браузере с клавиатуры. Для обычной отправки добавьте кнопку с type=\"submit\"."],
+    page_error: ["Страница вернула ошибку", "Проверьте адрес и маршрут. При ответе 5xx найдите этот запрос в логах сервера."],
+    broken_link: ["Ссылка ведёт на страницу с ошибкой", "Замените адрес ссылки. Если страница нужна, восстановите её или настройте редирект."],
+    broken_asset: ["Файл не найден или не загрузился", "Проверьте путь к файлу и убедитесь, что он опубликован."],
+    bad_asset_type: ["По адресу файла сервер отдаёт HTML", "Проверьте путь и правило маршрутизации для этого файла."],
+    missing_anchor: ["Не найден раздел по ссылке с #", "Проверьте часть адреса после #. Она должна совпадать с id раздела."],
+    empty_link: ["Ссылка с пустым адресом", "Укажите адрес назначения или проверьте, что скрипт обрабатывает нажатие."],
+    missing_submit: ["В форме не видно кнопки отправки", "Откройте форму и проверьте, понятно ли, как её отправить."],
   },
   en: {
-    page_error: ["Unexpected page response", "The server returned the status shown below.", "Check the URL and route configuration. For a 5xx response, inspect server logs for the request."],
-    broken_link: ["Link leads to an error", "The destination returned a missing-page or server-error response.", "Update the link. If the page is still needed, restore it or redirect to its new address."],
-    broken_asset: ["File request returned an error", "The server returned an error for a file referenced by the page.", "Verify the file path and deployment. For a 5xx response, inspect server logs."],
-    bad_asset_type: ["A file URL returned HTML", "A script, stylesheet, or image URL returned an HTML page.", "Fix the file URL or routing so it serves the intended file."],
-    missing_anchor: ["Link points to a missing section", "No element with that ID was found in the inspected markup.", "Fix the fragment after # or add that ID to the section. If a script creates it, test the link in a browser."],
-    empty_link: ["Link has an empty address", "Clicking it may reload the same page.", "Set a destination page or section. Use a button for an action on the page."],
-    missing_submit: ["Form markup has no submit control", "A script may handle submission. Check how a visitor completes the form.", "Try completing the form with the keyboard. Add a submit button if it uses standard submission."],
+    page_error: ["The page returned an error", "Verify the URL and route. For a 5xx status, locate this request in the server logs."],
+    broken_link: ["The link leads to an error", "Update the link. Restore the destination or add a redirect if it is still needed."],
+    broken_asset: ["A file request failed", "Check the file path and confirm the file was deployed."],
+    bad_asset_type: ["A file URL returns HTML", "Check the file path and the routing rule that serves it."],
+    missing_anchor: ["The linked section was not found", "Check the part after #. It should match the section ID."],
+    empty_link: ["A link has an empty address", "Give it a destination or verify that JavaScript handles the click."],
+    missing_submit: ["No submission control was found in the form", "Open the form and check whether visitors can tell how to submit it."],
   },
 };
 
-type CheckText = [name: string, fix: string];
-const securityCopy: Record<AuditorLang, Record<SecurityCheckId, CheckText>> = {
+const securityCopy: Record<AuditorLang, Record<SecurityCheck["id"], Explanation>> = {
   ru: {
-    https: ["Соединение по HTTPS", "Настройте HTTPS и направляйте посетителей с HTTP на HTTPS."],
-    hsts: ["Запоминание HTTPS (HSTS)", "После проверки HTTPS настройте Strict-Transport-Security с положительным max-age."],
-    csp: ["Правила загрузки ресурсов (CSP)", "Добавьте Content-Security-Policy с разрешёнными источниками для ресурсов страницы."],
-    nosniff: ["Запрет угадывания типа файла", "Установите X-Content-Type-Options: nosniff и правильный Content-Type."],
-    framing: ["Ограничение встраивания страницы", "Укажите допустимые источники в CSP frame-ancestors. Если встраивание не требуется, запретите его."],
-    referrer: ["Передача адреса другой странице", "Задайте Referrer-Policy, например strict-origin-when-cross-origin, если это подходит продукту."],
-    cookie_secure: ["Cookie по защищённому соединению", "Для сессионных и других чувствительных cookie проверьте наличие Secure."],
-    cookie_http_only: ["Доступ скриптов к cookie", "Добавьте HttpOnly к сессионным cookie, которым доступ из JavaScript не нужен."],
-    cookie_same_site: ["Cookie при переходах с других сайтов", "Задайте подходящий SameSite. Для SameSite=None требуется Secure."],
-    mixed_content: ["HTTP-ресурсы на HTTPS-странице", "Замените HTTP-адреса ресурсов на доступные HTTPS-адреса."],
-    form_transport: ["Защищённый адрес отправки формы", "Укажите HTTPS в адресе отправки формы и открывайте саму форму по HTTPS."],
-    password_method: ["Пароль в адресной строке", "Отправляйте форму с паролем методом POST по HTTPS и проверьте настройки кнопки отправки."],
+    https: ["HTTPS", "Включите HTTPS и перенаправляйте на него посетителей."],
+    hsts: ["Запоминание HTTPS (HSTS)", "После настройки HTTPS добавьте Strict-Transport-Security с положительным max-age."],
+    csp: ["Правила загрузки ресурсов (CSP)", "Добавьте Content-Security-Policy с источниками, которые нужны странице."],
+    nosniff: ["Проверка типа файла", "Добавьте X-Content-Type-Options: nosniff и выставьте верный Content-Type."],
+    framing: ["Размещение страницы во фрейме", "Перечислите разрешённые сайты в frame-ancestors или запретите встраивание."],
+    referrer: ["Передача адреса другим сайтам", "Настройте Referrer-Policy, например strict-origin-when-cross-origin."],
+    cookie_secure: ["Передача cookie по HTTPS", "Проверьте атрибут Secure у сессионных cookie."],
+    cookie_http_only: ["Доступ скриптов к cookie", "Добавьте HttpOnly для сессионных cookie, которые не нужны скриптам."],
+    cookie_same_site: ["Передача cookie между сайтами", "Проверьте SameSite. При SameSite=None понадобится Secure."],
+    mixed_content: ["HTTP-ресурсы на HTTPS-странице", "Используйте HTTPS-адреса ресурсов."],
+    form_transport: ["Защищённый адрес формы", "Настройте отправку формы на HTTPS."],
+    password_method: ["Отправка пароля в форме", "Настройте отправку пароля методом POST по HTTPS."],
   },
   en: {
-    https: ["HTTPS connection", "Enable HTTPS and redirect visitors from HTTP to HTTPS."],
-    hsts: ["Remembering HTTPS (HSTS)", "After confirming HTTPS works, configure Strict-Transport-Security with a positive max-age."],
-    csp: ["Resource loading policy (CSP)", "Add a Content-Security-Policy header with the resource sources your page needs."],
-    nosniff: ["Content type protection", "Set X-Content-Type-Options: nosniff and serve the correct Content-Type."],
-    framing: ["Page embedding restrictions", "Set the allowed hosts in CSP frame-ancestors. Disallow embedding if the page does not need it."],
-    referrer: ["Address sharing with other pages", "Set a suitable Referrer-Policy, such as strict-origin-when-cross-origin."],
-    cookie_secure: ["Cookies over a secure connection", "Review Secure on session cookies and other sensitive cookies."],
-    cookie_http_only: ["Script access to cookies", "Add HttpOnly to session cookies that JavaScript does not need to read."],
-    cookie_same_site: ["Cookies sent across sites", "Set a suitable SameSite value. SameSite=None requires Secure."],
-    mixed_content: ["HTTP resources on an HTTPS page", "Replace HTTP resource URLs with available HTTPS URLs."],
-    form_transport: ["Secure form destination", "Open the form over HTTPS and set its submission destination to HTTPS."],
-    password_method: ["Password in the address bar", "Submit password forms over HTTPS with POST and check the submit button settings."],
+    https: ["HTTPS", "Set up HTTPS and redirect visitors to it."],
+    hsts: ["Remembering HTTPS (HSTS)", "After configuring HTTPS, add Strict-Transport-Security with a positive max-age."],
+    csp: ["Resource loading policy (CSP)", "Add Content-Security-Policy with the sources the page needs."],
+    nosniff: ["File type protection", "Set X-Content-Type-Options: nosniff and the correct Content-Type."],
+    framing: ["Page embedding", "Set allowed origins in frame-ancestors or block embedding."],
+    referrer: ["Sharing the page URL with other sites", "Set Referrer-Policy, for example strict-origin-when-cross-origin."],
+    cookie_secure: ["Cookies over HTTPS", "Check the Secure attribute on session cookies."],
+    cookie_http_only: ["Script access to cookies", "Use HttpOnly where scripts do not need a session cookie."],
+    cookie_same_site: ["Cookies across sites", "Check SameSite. SameSite=None requires Secure."],
+    mixed_content: ["HTTP resources on an HTTPS page", "Use HTTPS resource URLs."],
+    form_transport: ["Secure form destination", "Send the form to an HTTPS address."],
+    password_method: ["Password form method", "Submit the password using POST over HTTPS."],
   },
 };
 
-const statusCopy: Record<AuditorLang, Record<SecurityCheck["status"], string>> = {
-  ru: { ok: "В норме по этой проверке", review: "Проверьте настройку", not_applicable: "Не применимо", not_checked: "Не проверено" },
-  en: { ok: "Meets this check", review: "Review this setting", not_applicable: "Not applicable", not_checked: "Not checked" },
-};
-
-function findingEvidence(finding: PublicPageFinding, en: boolean) {
-  return [
-    finding.address,
-    finding.status === undefined ? null : "HTTP " + finding.status,
-    finding.contentType ?? null,
-    finding.count ? (en ? "Matches: " : "Совпадений: ") + finding.count : null,
-  ].filter(Boolean).join(" · ");
+export function FindingRows({ findings, lang }: { findings: PublicPageFinding[]; lang: AuditorLang }) {
+  const ru = lang === "ru";
+  return <ul className="divide-y divide-white/10" data-testid="public-url-findings">
+    {findings.map((item, index) => {
+      const [title, fix] = findingsCopy[lang][item.kind];
+      return <li className="space-y-1 py-3 text-sm" key={item.kind + item.address + index}>
+        <p className="font-semibold text-[#FFB45B]">{title}{item.count ? " · " + item.count : ""}</p>
+        <p className="break-all font-mono text-xs text-[#B5B1A7]">{item.address}{item.status ? " · HTTP " + item.status : ""}{item.contentType ? " · " + item.contentType : ""}</p>
+        <p><strong>{ru ? "Как исправить" : "How to fix"}</strong> · {fix}</p>
+      </li>;
+    })}
+  </ul>;
 }
 
-export function PublicUrlFindings({ report, lang }: { report: PublicPageReport; lang: AuditorLang }) {
-  const en = lang === "en";
-  const { coverage, findings, securityChecks } = report;
-  const reviewCount = securityChecks.filter((check) => check.status === "review").length;
-  return (
-    <div className="space-y-4">
-      <section aria-labelledby="url-audit-findings" className="space-y-3">
-        <h3 id="url-audit-findings" className="text-lg font-bold">{en ? "What to fix" : "Что исправить"}</h3>
-        {findings.length ? (
-          <ul data-testid="public-url-findings" className="space-y-2">
-            {findings.map((finding, index) => {
-              const [title, meaning, fix] = findingCopy[lang][finding.kind];
-              return (
-                <li key={finding.kind + index} className="space-y-1 rounded-xl border border-amber-300/30 bg-[#0D1321] p-4 text-sm">
-                  <p className="font-bold text-[#FFB45B]">{title}</p>
-                  <p>{meaning}</p>
-                  <p className="break-all font-mono text-xs text-[#B5B1A7]">{findingEvidence(finding, en)}</p>
-                  <p><strong>{en ? "How to fix: " : "Как исправить: "}</strong>{fix}</p>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="text-sm text-[#D8D3C9]">
-            {coverage.markup === "unavailable"
-              ? (en ? "The page did not provide HTML that could be inspected." : "Страница не отдала HTML, который удалось бы разобрать.")
-              : (en ? "No errors were confirmed in the inspected sample." : "В проверенной части ошибки не подтвердились.")}
-          </p>
-        )}
-        {coverage.markup !== "unavailable" && (
-          <p className="text-xs leading-relaxed text-[#B5B1A7]" data-testid="public-url-coverage">
-            {en
-              ? "Requests on this site: " + coverage.linksProbed + " of " + coverage.linksFound + " eligible links, " + coverage.assetsProbed + " of " + coverage.assetsFound + " eligible files. Unverified responses: " + coverage.unverified + "."
-              : "Запросы на этом сайте: " + coverage.linksProbed + " из " + coverage.linksFound + " доступных для проверки ссылок, " + coverage.assetsProbed + " из " + coverage.assetsFound + " файлов. Не удалось подтвердить: " + coverage.unverified + "."}
-            {coverage.markup === "partial" && (en ? " Only part of the HTML was inspected." : " Проверена часть HTML.")}
-          </p>
-        )}
-        <p className="text-xs leading-relaxed text-[#B5B1A7]">
-          {en
-            ? "Checks use the server HTML and HEAD requests. A browser is needed to test scripts, interactions, and form submission."
-            : "Проверка использует HTML сервера и HEAD-запросы. Работу скриптов, действия пользователя и отправку формы проверьте в браузере."}
-        </p>
-      </section>
-      <details open={reviewCount > 0} className="rounded-xl border border-[#F4F0E8]/14 bg-[#0D1321] p-4">
-        <summary className="cursor-pointer font-bold" data-testid="public-url-security">
-          {en ? "Security settings" : "Настройки безопасности"} · {securityChecks.length}
-          {reviewCount > 0 && <span className="ml-2 text-xs font-semibold text-[#FFB45B]">{en ? "Review: " : "Проверить: "}{reviewCount}</span>}
-        </summary>
-        <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-          {securityChecks.map((check) => {
-            const [name, fix] = securityCopy[lang][check.id];
-            return (
-              <li key={check.id} className="rounded-lg border border-[#F4F0E8]/14 p-3 text-sm">
-                <p className="font-semibold">{name}</p>
-                <p className={check.status === "review" ? "text-[#FFB45B]" : "text-[#B5B1A7]"}>
-                  {statusCopy[lang][check.status]}{check.count ? " · " + check.count : ""}
-                </p>
-                {check.addresses?.map((address) => <p key={address} className="mt-1 break-all font-mono text-xs text-[#B5B1A7]">{address}</p>)}
-                {check.status === "review" && <p className="mt-1 text-xs leading-relaxed text-[#D8D3C9]">{fix}</p>}
-              </li>
-            );
-          })}
-        </ul>
-      </details>
+export function LinksAndFiles({ findings, issues, lang }: { findings: PublicPageFinding[]; issues: BrowserIssue[]; lang: AuditorLang }) {
+  const ru = lang === "ru";
+  return <details open={findings.length + issues.length > 0} className="border-b border-white/15 py-3">
+    <summary className="cursor-pointer font-semibold">{ru ? "Ссылки и файлы" : "Links and files"}{findings.length + issues.length ? " · " + (findings.length + issues.length) : ""}</summary>
+    <div className="mt-2 space-y-2">
+      {findings.length > 0 && <FindingRows findings={findings} lang={lang} />}
+      {issues.length > 0 && <div className="space-y-2"><BrowserIssueList issues={issues} lang={lang} /></div>}
+      {!findings.length && !issues.length && <p className="text-sm text-[#B5B1A7]">
+        {ru ? "У проверенных ссылок и файлов ошибок не обнаружено." : "No errors were detected in the checked links and files."}
+      </p>}
     </div>
-  );
+  </details>;
+}
+
+export function SecurityFindings({ checks, lang }: { checks: SecurityCheck[]; lang: AuditorLang }) {
+  const ru = lang === "ru";
+  const count = checks.filter((check) => check.status === "review").length;
+  const states = ru
+    ? { ok: "OK", review: "Требует внимания", not_applicable: "Не применимо", not_checked: "Не проверено" }
+    : { ok: "OK", review: "Needs attention", not_applicable: "Not applicable", not_checked: "Not checked" };
+  const okEvidence: Partial<Record<SecurityCheck["id"], string>> = ru ? {
+    csp: "Сервер прислал Content-Security-Policy.",
+    framing: "Политика ограничивает, кто может встроить страницу.",
+    cookie_secure: "У всех полученных cookie есть Secure.",
+    cookie_http_only: "У всех полученных cookie есть HttpOnly.",
+    cookie_same_site: "У полученных cookie задан SameSite.",
+    mixed_content: "В проверенной разметке нет HTTP-ресурсов.",
+    form_transport: "Адреса отправки форм в проверенной разметке используют HTTPS.",
+    password_method: "Формы с паролем в проверенной разметке используют POST.",
+  } : {
+    csp: "The response included Content-Security-Policy.",
+    framing: "The policy restricts who can embed the page.",
+    cookie_secure: "All observed cookies have Secure.",
+    cookie_http_only: "All observed cookies have HttpOnly.",
+    cookie_same_site: "The observed cookies specify SameSite.",
+    mixed_content: "The inspected markup contained no HTTP resources.",
+    form_transport: "The form destinations in the inspected markup use HTTPS.",
+    password_method: "Password forms in the inspected markup use POST.",
+  };
+  return <details open={count > 0} className="border-b border-white/15 py-3">
+    <summary className="cursor-pointer font-semibold" data-testid="public-url-security">
+      {ru ? "Безопасность" : "Security"}
+      {count > 0 && <span className="ml-2 text-xs text-[#FFB45B]">{states.review}: {count}</span>}
+    </summary>
+    <ul className="mt-2 divide-y divide-white/10">
+      {checks.map((check) => {
+        const [name, fix] = securityCopy[lang][check.id];
+        return <li key={check.id} className="min-w-0 py-3 text-sm">
+          <p className="flex flex-wrap items-center gap-2 font-semibold">{name}
+            <span className={"rounded-full px-2 py-0.5 text-[11px] " + (check.status === "ok" ? "bg-emerald-500/15 text-emerald-200" : "bg-white/10 text-[#D8D3C9]")}>
+              {states[check.status]}{check.count ? " · " + check.count : ""}
+            </span>
+          </p>
+          {(check.evidence || (check.status === "ok" && okEvidence[check.id])) && (
+            <p className="mt-1 break-all text-xs text-[#B5B1A7]">{check.evidence ?? okEvidence[check.id]}</p>
+          )}
+          {check.status === "review" && <p className="mt-1 text-[#D8D3C9]">{fix}</p>}
+          {check.addresses?.map((address) => <p key={address} className="mt-1 break-all font-mono text-xs text-[#B5B1A7]">{address}</p>)}
+        </li>;
+      })}
+    </ul>
+  </details>;
 }

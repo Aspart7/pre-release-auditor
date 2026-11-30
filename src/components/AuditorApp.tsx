@@ -49,10 +49,13 @@ import {
   type AuditStatus,
 } from "@/lib/audit/types";
 
+import { readReportRun, type ReportRun } from "@/lib/audit/report-url";
+
 interface AuditorAppProps {
   originalReport: AuditRunReport;
   fixedReport: AuditRunReport;
   initialDemoOpen: boolean;
+  initialExternalRun: ReportRun | null;
   initialTab: AuditCategory;
   initialVersion: StandVersion;
   initialLang: AuditorLang;
@@ -121,12 +124,14 @@ export function AuditorApp({
   originalReport,
   fixedReport,
   initialDemoOpen,
+  initialExternalRun,
   initialTab,
   initialVersion,
   initialLang,
   reportValidationError,
 }: AuditorAppProps) {
   const [lang, setLang] = useState<AuditorLang>(initialLang);
+  const [externalRun, setExternalRun] = useState(initialExternalRun);
   const [reportStarted, setReportStarted] = useState(initialDemoOpen);
   const [version, setVersion] = useState<StandVersion>(initialVersion);
   const [activeTab, setActiveTab] = useState<AuditCategory>(initialTab);
@@ -160,11 +165,13 @@ export function AuditorApp({
       u.searchParams.set("lang", next.lang);
       if (next.demo) {
         u.searchParams.set("demo", "1");
+        u.searchParams.delete("url");
+        u.searchParams.delete("run");
+        u.searchParams.set("tab", next.tab);
+        u.searchParams.set("version", next.version);
       } else {
-        u.searchParams.delete("demo");
+        for (const key of ["demo", "tab", "version"]) u.searchParams.delete(key);
       }
-      u.searchParams.set("tab", next.tab);
-      u.searchParams.set("version", next.version);
       window.history.pushState(next, "", u.toString());
     },
     []
@@ -177,8 +184,10 @@ export function AuditorApp({
   useEffect(() => {
     const onPop = () => {
       const sp = new URLSearchParams(window.location.search);
+      const external = readReportRun(sp.get("url"), sp.get("run"));
       setLang(sp.get("lang") === "en" ? "en" : "ru");
-      setReportStarted(sp.get("demo") === "1");
+      setExternalRun(external);
+      setReportStarted(!external && sp.get("demo") === "1");
       const rawTab = sp.get("tab");
       setActiveTab(rawTab === "security" || rawTab === "params" ? rawTab : "logic");
       setVersion(sp.get("version") === "fixed" ? "fixed" : "original");
@@ -376,6 +385,7 @@ export function AuditorApp({
   }, [reportStarted, version, currentLive.status, syncLiveChecks]);
 
   const handleOpenVersion = (targetVersion: StandVersion) => {
+    setExternalRun(null);
     setReportStarted(true);
     setVersion(targetVersion);
     setActiveTab("logic");
@@ -434,6 +444,11 @@ export function AuditorApp({
     setLang(nextLang);
     syncUrl({ lang: nextLang, demo: reportStarted, tab: activeTab, version });
   };
+  const startExternalRun = (run: ReportRun) => {
+    const query = new URLSearchParams({ lang, url: run.url, run: run.id });
+    window.history.pushState(null, "", "?" + query.toString());
+    setExternalRun(run);
+  };
 
   const isFixed = version === "fixed";
   const pinBox = logicCheck?.evidence.pinBoxPct ?? {
@@ -462,11 +477,11 @@ export function AuditorApp({
               <p className="truncate font-display text-sm font-bold text-[#F4F0E8]">
                 {isEn ? "Pre-Release Site Auditor" : "Проверка сайта перед релизом"}
               </p>
-              <p className="truncate font-mono text-[10px] text-[#8E8B82]">
+              {reportStarted && <p className="truncate font-mono text-[10px] text-[#8E8B82]">
                 {isEn
                   ? "Test Stand Kaspian Flow · /stand/original & /stand/fixed"
                   : "Тестовый сайт Kaspian Flow · /stand/original и /stand/fixed"}
-              </p>
+              </p>}
             </div>
           </div>
 
@@ -491,7 +506,7 @@ export function AuditorApp({
               ))}
             </div>
 
-            <a
+            {reportStarted && <a
               href={`/stand/${version}`}
               target="_blank"
               rel="noopener noreferrer"
@@ -499,7 +514,7 @@ export function AuditorApp({
             >
               <span>{isEn ? `Test stand (${version})` : `Тестовый сайт (${version})`}</span>
               <ExternalLink className="h-3.5 w-3.5 text-[#FFB45B]" />
-            </a>
+            </a>}
             <a
               href="https://github.com/Aspart7/pre-release-auditor"
               target="_blank"
@@ -513,7 +528,7 @@ export function AuditorApp({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-8 sm:py-10">
+      <main className={`mx-auto min-w-0 space-y-6 px-4 py-8 sm:px-8 sm:py-10 ${reportStarted ? "max-w-6xl" : "max-w-[960px]"}`}>
         {reportValidationError && (
           <div
             data-testid="report-schema-error-banner"
@@ -527,7 +542,7 @@ export function AuditorApp({
           </div>
         )}
 
-        {!reportStarted && <PublicUrlAudit lang={lang} />}
+        {!reportStarted && <PublicUrlAudit lang={lang} run={externalRun} onStart={startExternalRun} />}
 
         {!reportStarted ? (
           /* Initial Focused Entry: 2 Concise Sentences + See the Failure / See the Fix */

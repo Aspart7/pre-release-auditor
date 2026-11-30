@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { auditBrowserPages, auditPublicBrowserPage } from "../src/lib/audit/browser-runner";
 import { browserNavigationPath, createBrowserProof } from "../src/lib/audit/browser-scope";
+import { analyzePageMarkup } from "../src/lib/audit/public-markup";
+import { separateFindings } from "../src/lib/audit/report-findings";
 
 describe("browser audit scope", () => {
   it("follows public paths on the verified origin and excludes actions, parameters and downloads", () => {
@@ -20,6 +22,26 @@ describe("browser audit scope", () => {
     expect(createBrowserProof("invalid")).toBeNull();
   });
 });
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "removes a server-only form finding when Chromium renders and associates controls",
+  async () => {
+    const origin = new URL("https://example.com/");
+    const html = '<form id="inline"><input name="email"></form><form id="external"></form>' +
+      '<script>document.querySelector("#inline").append(document.createElement("button"));' +
+      'const submit=document.createElement("span"); submit.setAttribute("role","button"); ' +
+      'submit.setAttribute("form","external"); document.body.append(submit);</script>';
+    const markup = analyzePageMarkup(html, origin, true);
+    expect(markup.findings).toContainEqual({ kind: "missing_submit", address: origin.href, count: 2 });
+    const transport = vi.fn(async (_url: URL) => ({
+      status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: Buffer.from(html),
+    }));
+    const result = await auditPublicBrowserPage(origin, "/", transport);
+    expect(result.renderedChecks?.formsWithoutControls).toBe(0);
+    expect(separateFindings(markup.findings, result)).toEqual({ confirmed: [], suggestions: [] });
+  },
+  30_000,
+);
 
 it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
   "renders an actual Chromium page, discovers client-rendered links and reports browser and network failures",
