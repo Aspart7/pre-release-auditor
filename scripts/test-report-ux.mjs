@@ -25,7 +25,7 @@ const browserEvents = [
     skippedRequests: 0, limited: false,
     renderedChecks: { formsWithoutControls: 0, missingAnchors: [], domReadyMs: 50, loadMs: 100 },
   } } },
-].map(JSON.stringify).join("\n") + "\n";
+].map((event) => JSON.stringify(event)).join("\n") + "\n";
 
 async function serve() {
   const listener = createServer().listen(0, "127.0.0.1");
@@ -105,7 +105,28 @@ try {
   await newTab.getByTestId("report-severity").getByText("Needs confirmation 0").waitFor();
   assert.equal(quickCalls, 3);
   assert.equal(browserCalls, 4);
-  console.log("Report E2E passed: live stages, retry, summary, share URL, reload, new tab, RU/EN, 360 px.");
+
+  await report.getByText("Экспорт отчёта", { exact: true }).click();
+  for (const type of ["JSON", "CSV"]) {
+    const download = page.waitForEvent("download");
+    await report.getByRole("button", { name: type, exact: true }).click();
+    assert.equal((await download).suggestedFilename(), "site-audit." + type.toLowerCase());
+  }
+  await report.getByRole("button", { name: "Скопировать как GitHub Issue" }).click();
+  await report.getByText("Markdown скопирован").waitFor();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^## Проверка страницы/);
+
+  await page.getByRole("button", { name: "Проверить страницу" }).click();
+  await report.getByTestId("report-comparison").waitFor();
+  assert.notEqual(page.url(), share.href);
+  await report.getByText("Сравнение с прошлым запуском", { exact: true }).click();
+  await report.getByText("Не повторились · 0").waitFor();
+  if (process.env.REPORT_TEST_CAPTURE) {
+    await report.getByText("Экспорт отчёта", { exact: true }).click();
+    await report.getByText("Экспорт отчёта", { exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: process.env.REPORT_TEST_CAPTURE });
+  }
+  console.log("Report E2E passed: progress, retry, share link, both languages, 360 px, exports and run comparison.");
 } finally {
   await browser?.close();
   app.server?.kill();

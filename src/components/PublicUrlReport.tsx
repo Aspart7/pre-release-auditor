@@ -5,6 +5,8 @@ import { Copy, ExternalLink, Globe } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PublicBrowserPreview, usePublicBrowserRun } from "@/components/PublicBrowserPreview";
 import { FindingRows, LinksAndFiles, SecurityFindings } from "@/components/PublicUrlFindings";
+import { ReportExportActions } from "@/components/ReportExportActions";
+import { ReportComparison } from "@/components/ReportComparison";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicPageReport } from "@/lib/audit/public-page-types";
 import { separateFindings } from "@/lib/audit/report-findings";
@@ -64,7 +66,8 @@ const strings = {
   },
 } as const;
 
-export function PublicUrlReport({ report, lang, onDeepAudit }: {
+export function PublicUrlReport({ runId, report, lang, onDeepAudit }: {
+  runId: string;
   report: PublicPageReport;
   lang: AuditorLang;
   onDeepAudit: () => void;
@@ -181,6 +184,10 @@ export function PublicUrlReport({ report, lang, onDeepAudit }: {
         <span className="mt-2 inline-block rounded-full bg-white/10 px-2 py-1 text-xs text-[#D8D3C9]">{t.hypothesis}</span>
         <FindingRows findings={suggestions} lang={lang} />
       </details>}
+      {!check.pending && <>
+        <ReportComparison runId={runId} report={report} browser={browser} lang={lang} />
+        <ReportExportActions report={report} browser={browser} lang={lang} />
+      </>}
     </article>
   );
 }
