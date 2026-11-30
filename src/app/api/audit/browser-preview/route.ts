@@ -55,7 +55,7 @@ export async function POST(request: Request) {
   try {
     const address = await resolvePublicAddress(origin, AbortSignal.timeout(3000));
     const page = await auditPublicBrowserPage(origin, path, (target, deadline, method, bytes) =>
-      readBrowserResponse(target, address, deadline, method, bytes));
+      readBrowserResponse(target, address, deadline, method, bytes), true);
     return respond({ ok: true, page });
   } catch (error) {
     if (error instanceof PublicAuditError && error.code === "restricted_url") {

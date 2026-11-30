@@ -1,8 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { AuditorLang } from "@/lib/audit/i18n";
-import type { BrowserApiResponse, BrowserAuditError, BrowserIssue, BrowserIssueKind, BrowserLoadMetrics, BrowserPageResult, BrowserProof, BrowserSkipReason } from "@/lib/audit/browser-types";
+import type { BrowserApiResponse, BrowserAuditError, BrowserIssue, BrowserIssueKind, BrowserLoadMetrics, BrowserPageResult, BrowserProof, BrowserScreenshot, BrowserSkipReason } from "@/lib/audit/browser-types";
 
 const copy = {
   ru: {
@@ -98,6 +99,11 @@ const issueCopy: Record<AuditorLang, Record<BrowserIssueKind, [string, string]>>
   },
 };
 
+export function BrowserScreenshotImage({ image, alt }: { image: BrowserScreenshot; alt: string }) {
+  return <Image className="mt-2 h-auto max-w-full rounded border border-white/15"
+    src={"data:image/webp;base64," + image.data} width={image.width} height={image.height} alt={alt} />;
+}
+
 export function BrowserIssueList({ issues, lang }: { issues: BrowserIssue[]; lang: AuditorLang }) {
   return issues.map((issue, index) => {
     const [title, fix] = issueCopy[lang][issue.kind];
@@ -105,11 +111,26 @@ export function BrowserIssueList({ issues, lang }: { issues: BrowserIssue[]; lan
       <div key={index} className="space-y-1 rounded-lg border border-amber-300/30 p-2">
         <p className="font-bold text-[#FFB45B]">{title}{issue.status ? " · HTTP " + issue.status : ""}</p>
         <p className="break-all font-mono text-xs">{issue.address}{issue.detail ? " · " + issue.detail : ""}</p>
-        <p>{issue.requiresConfirmation
+        <p>{issue.unavailableDependency
+          ? lang === "ru"
+            ? "Требует подтверждения. В сообщении указан пропущенный скрипт или его зависимость."
+            : "Needs confirmation. The message refers to a skipped script or its dependency."
+          : issue.requiresConfirmation
           ? lang === "ru"
             ? "Требует подтверждения. Часть запросов была пропущена. Сначала проверьте, повторяется ли сообщение при обычной загрузке."
             : "Needs confirmation. Some requests were skipped. Check whether the message repeats in a normal browser load."
+          : issue.observedInPartialLoad
+          ? lang === "ru"
+            ? "Наблюдение при неполной загрузке. Связь с пропущенными запросами пока не установлена."
+            : "Observed during partial loading. No connection to a skipped request was established."
           : fix}</p>
+        {issue.unavailableDependency && <p className="break-all font-mono text-xs">{issue.unavailableDependency}</p>}
+        {issue.screenshot && (
+          <details className="pt-1">
+            <summary className="cursor-pointer">{lang === "ru" ? "Кадр при ошибке" : "Screenshot at the error"}</summary>
+            <BrowserScreenshotImage image={issue.screenshot} alt={title} />
+          </details>
+        )}
       </div>
     );
   });
@@ -130,6 +151,8 @@ const skipLabels: Record<AuditorLang, Record<BrowserSkipReason, string>> = {
     redirect_scope: "Перенаправление вне области проверки",
     download: "Скачивание файла",
     websocket: "Соединение WebSocket",
+    address_unavailable: "Не удалось подтвердить публичный адрес",
+    asset_integrity: "Содержимое CDN не совпало с проверенной версией",
   },
   en: {
     outside_origin: "Different origin",
@@ -145,18 +168,24 @@ const skipLabels: Record<AuditorLang, Record<BrowserSkipReason, string>> = {
     redirect_scope: "Redirect outside scope",
     download: "File download",
     websocket: "WebSocket connection",
+    address_unavailable: "Could not verify the public address",
+    asset_integrity: "The CDN content did not match the verified version",
   },
 };
 
 export function BrowserCoverage({ page, lang }: { page: BrowserPageResult; lang: AuditorLang }) {
   if (!page.skippedRequests) return null;
   const details = page.skippedDetails ?? [];
+  const reasons = Object.entries(page.skippedByReason ?? {}) as [BrowserSkipReason, number][];
   const ru = lang === "ru";
   return (
     <details className="rounded-lg border border-[#F4F0E8]/20 p-3 text-xs text-[#D8D3C9]" data-testid="browser-skip-details">
       <summary className="cursor-pointer font-semibold">
         {ru ? "Пропущенные запросы" : "Skipped requests"} · {page.skippedRequests}
       </summary>
+      <ul className="mt-2 space-y-1" aria-label={ru ? "Количество по причинам" : "Count by reason"}>
+        {reasons.map(([reason, count]) => <li key={reason}>{skipLabels[lang][reason]} · {count}</li>)}
+      </ul>
       {details.length < page.skippedRequests && (
         <p className="mt-2">{ru ? "Показано" : "Shown"} {details.length} / {page.skippedRequests}</p>
       )}
@@ -280,7 +309,7 @@ export function BrowserSiteAudit({ lang, initialUrl }: { lang: AuditorLang; init
 
   const inputId = "browser-site-url";
   const observed = rows.flatMap((row) => row.issues);
-  const reviewCount = observed.filter((issue) => issue.requiresConfirmation).length;
+  const reviewCount = observed.filter((issue) => issue.requiresConfirmation || issue.observedInPartialLoad).length;
   const action = "min-h-11 rounded-xl bg-[#FFB45B] px-4 py-2 text-sm font-bold text-[#101625] disabled:opacity-50";
   return (
     <details className="rounded-2xl border border-[#F4F0E8]/20 bg-[#0D1321] p-5" data-testid="browser-audit">

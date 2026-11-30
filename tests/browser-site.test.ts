@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { auditBrowserPages, auditPublicBrowserPage } from "../src/lib/audit/browser-runner";
 import { browserNavigationPath, createBrowserProof } from "../src/lib/audit/browser-scope";
+import type { BrowserScreenshot } from "../src/lib/audit/browser-types";
 
 describe("browser audit scope", () => {
   it("follows public paths on the verified origin and excludes actions, parameters and downloads", () => {
@@ -62,8 +63,8 @@ it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
     expect(result.links).toEqual([]);
     expect(result.status).toBe(200);
     expect(result.skippedRequests).toBeGreaterThanOrEqual(2);
-    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "javascript", requiresConfirmation: true, detail: expect.stringContaining("Public page fixture error") }));
-    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "console", requiresConfirmation: true, detail: expect.stringContaining("Fixture console error") }));
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "javascript", observedInPartialLoad: true, detail: expect.stringContaining("Public page fixture error") }));
+    expect(result.issues).toContainEqual(expect.objectContaining({ kind: "console", observedInPartialLoad: true, detail: expect.stringContaining("Fixture console error") }));
     expect(result.skippedDetails).toContainEqual({ reason: "request_type", address: "https://example.com/private-data", method: "GET", type: "fetch" });
     expect(result.metrics?.sampleMs).toBeGreaterThan(0);
     expect(result.issues).toContainEqual(expect.objectContaining({ kind: "resource_http", address: "https://example.com/missing.js", status: 404 }));
@@ -84,6 +85,72 @@ it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
     const result = await auditPublicBrowserPage(origin, "/", transport);
     expect(result.issues).toContainEqual(expect.objectContaining({ kind: "csp", address: "https://example.com/blocked.png", detail: "img-src · enforce" }));
     expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual(["/"]);
+  },
+  30_000,
+);
+
+function expectWebp(image: BrowserScreenshot | undefined, width: number, height: number) {
+  expect(image).toMatchObject({ width, height });
+  const bytes = Buffer.from(image!.data, "base64");
+  expect(bytes.length).toBeLessThanOrEqual(200_000);
+  expect(bytes.toString("ascii", 0, 4)).toBe("RIFF");
+  expect(bytes.toString("ascii", 8, 12)).toBe("WEBP");
+  const format = bytes.toString("ascii", 12, 16);
+  if (format === "VP8X") {
+    expect(bytes.readUIntLE(24, 3) + 1).toBe(width);
+    expect(bytes.readUIntLE(27, 3) + 1).toBe(height);
+  } else {
+    expect(format).toBe("VP8 ");
+    expect(bytes.readUInt16LE(26) & 0x3fff).toBe(width);
+    expect(bytes.readUInt16LE(28) & 0x3fff).toBe(height);
+  }
+}
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "loads the verified CDN files in Chromium and captures the page and a genuine JavaScript exception",
+  async () => {
+    const base = "https://unpkg.com/aos@2.3.1/dist/aos";
+    const origin = new URL("https://example.com/");
+    const html = '<!doctype html><link rel="icon" href="data:,"><link rel="stylesheet" href="' + base + '.css"><body>' +
+      '<p>Screenshot fixture</p><script src="' + base + '.js"></script>' +
+      '<script>AOS.init(); throw new Error("Observed after AOS initialized");</script></body>';
+    const transport = vi.fn(async (_url: URL) => ({
+      status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: Buffer.from(html),
+    }));
+
+    const result = await auditPublicBrowserPage(origin, "/", transport, true);
+
+    expect(result.loadedTrustedAssets?.sort()).toEqual([base + ".css", base + ".js"]);
+    expect(result.skippedRequests).toBe(0);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({ kind: "javascript", detail: expect.stringContaining("Observed after AOS initialized") });
+    expect(result.issues[0]?.requiresConfirmation).toBeUndefined();
+    expectWebp(result.issues[0]?.screenshot, 1440, 900);
+    expectWebp(result.screenshots?.desktop, 1440, 900);
+    expectWebp(result.screenshots?.mobile, 390, 844);
+    expect(transport.mock.calls.map(([url]) => url.href)).toEqual([origin.href]);
+  },
+  30_000,
+);
+
+it.runIf(process.env.RUN_BROWSER_AUDIT_INTEGRATION === "1")(
+  "blocks loopback without reaching transport and identifies the resulting missing script",
+  async () => {
+    const origin = new URL("https://example.com/");
+    const script = "https://127.0.0.1/library.js";
+    const html = '<script src="' + script + '" onerror="throw new Error(\'Dependency unavailable ' + script + '\')"></script>';
+    const transport = vi.fn(async (_url: URL) => ({
+      status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: Buffer.from(html),
+    }));
+
+    const result = await auditPublicBrowserPage(origin, "/", transport);
+
+    expect(result.skippedByReason).toEqual({ address_unavailable: 1 });
+    expect(result.skippedDetails).toContainEqual({ reason: "address_unavailable", address: script, method: "GET", type: "script" });
+    expect(result.issues).toContainEqual(expect.objectContaining({
+      kind: "javascript", requiresConfirmation: true, unavailableDependency: script,
+    }));
+    expect(transport.mock.calls.map(([url]) => url.href)).toEqual([origin.href]);
   },
   30_000,
 );
