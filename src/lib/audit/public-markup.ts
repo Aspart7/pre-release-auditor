@@ -19,6 +19,7 @@ export interface MarkupScan {
   insecureForms: string[];
   passwordsInUrl: string[];
   formCount: number;
+  favicon?: string;
 }
 
 const STATEFUL_PATH = /(?:^|[/._;-])(?:log[-_]?out|sign[-_]?out|logoff|unsubscribe|remove|delete|clear|submit|callback|reset|checkout)(?=[/._;-]|$)/i;
@@ -89,6 +90,10 @@ export function analyzePageMarkup(html: string, page: URL, complete: boolean): M
   }
   const baseAttribute = elements.find((element) => element.tagName === "base" && attr(element, "href") !== undefined);
   const base = (baseAttribute && safeUrl(attr(baseAttribute, "href") ?? "", page)) || page;
+  const favicon = elements
+    .filter((element) => element.tagName === "link" && /(^|\s)icon($|\s)/i.test(attr(element, "rel") ?? ""))
+    .map((element) => safeUrl(attr(element, "href") ?? "", base))
+    .find((url) => url && url.origin === page.origin && !isStatefulPublicPath(url.pathname) && /\.(ico|png|svg|webp|gif|jpe?g)$/i.test(url.pathname));
   const anchors = new Set<string>();
   const forms = new Map<Element, { password: boolean; submit: boolean }>();
   const formsById = new Map<string, Element>();
@@ -165,5 +170,6 @@ export function analyzePageMarkup(html: string, page: URL, complete: boolean): M
   return {
     complete, links: [...links.values()], assets: [...assets.values()], findings,
     mixedContent: [...mixed], insecureForms, passwordsInUrl, formCount: forms.size,
+    ...(favicon ? { favicon: displayPageAddress(favicon) } : {}),
   };
 }

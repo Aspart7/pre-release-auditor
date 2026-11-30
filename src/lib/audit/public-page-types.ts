@@ -19,6 +19,7 @@ export interface SecurityCheck {
   status: "ok" | "review" | "not_applicable" | "not_checked";
   count?: number;
   addresses?: string[];
+  evidence?: string;
 }
 
 export interface PublicPageFinding {
@@ -41,6 +42,7 @@ export interface PageCoverage {
 export interface PublicPageReport {
   requestedUrl: string;
   finalUrl: string;
+  favicon?: string;
   urlParametersStripped: boolean;
   status: number;
   contentType: string | null;

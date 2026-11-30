@@ -39,6 +39,12 @@ export function inspectProtection(
     .map((item) => item.trim()).filter((item) => REFERRER_POLICIES.has(item)).at(-1);
   const cookies = (headers["set-cookie"] ?? []).map((cookie) => cookie.split(";").slice(1)
     .map((attribute) => attribute.trim().toLowerCase()));
+  const hstsHeader = readHeader(headers, "strict-transport-security");
+  const hstsAge = hstsHeader.match(/(?:^|;)\s*max-age\s*=\s*"?([0-9]{1,30})"?(?=\s*(?:;|$))/i)?.[1];
+  const hstsEvidence = hstsAge ? [
+    "max-age=" + hstsAge,
+    /(?:^|;)\s*includeSubDomains\s*(?:;|$)/i.test(hstsHeader) ? "includeSubDomains" : null,
+  ].filter(Boolean).join(", ") : undefined;
 
   function cookieCheck(id: SecurityCheck["id"], missing: (attributes: string[]) => boolean): SecurityCheck {
     if (!cookies.length) return { id, status: "not_applicable" };
@@ -55,12 +61,12 @@ export function inspectProtection(
   }
 
   return [
-    { id: "https", status: https ? "ok" : "review" },
-    { id: "hsts", status: statusFor(base.hsts) },
+    { id: "https", status: https ? "ok" : "review", evidence: https ? "HTTPS" : undefined },
+    { id: "hsts", status: statusFor(base.hsts), evidence: hstsEvidence },
     { id: "csp", status: statusFor(base.csp) },
-    { id: "nosniff", status: statusFor(base.nosniff) },
+    { id: "nosniff", status: statusFor(base.nosniff), evidence: base.nosniff === "present" ? "X-Content-Type-Options: nosniff" : undefined },
     { id: "framing", status: base.csp === "not_applicable" ? "not_applicable" : frameGuard ? "ok" : "review" },
-    { id: "referrer", status: referrer && LIMITED_REFERRERS.has(referrer) ? "ok" : "review" },
+    { id: "referrer", status: referrer && LIMITED_REFERRERS.has(referrer) ? "ok" : "review", evidence: referrer },
     cookieCheck("cookie_secure", (attributes) => !attributes.includes("secure")),
     cookieCheck("cookie_http_only", (attributes) => !attributes.includes("httponly")),
     cookieCheck("cookie_same_site", (attributes) => !attributes.some((attribute) =>

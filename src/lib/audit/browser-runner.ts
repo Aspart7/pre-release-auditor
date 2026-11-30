@@ -5,6 +5,9 @@ import { chromium, type Browser, type BrowserContext } from "playwright-core";
 import { browserDisplayAddress, browserNavigationPath } from "./browser-scope";
 import type { BrowserIssue, BrowserPageResult } from "./browser-types";
 import type { BrowserHttpResponse } from "./browser-http";
+import type { BrowserAuditStage } from "./browser-types";
+import { createScreenshotCapture, DESKTOP_VIEWPORT, MOBILE_VIEWPORT } from "./browser-screenshots";
+import { inspectRenderedPage } from "./rendered-page";
 import { isStatefulPublicPath } from "./public-markup";
 
 type Transport = (url: URL, signal: AbortSignal, method: "GET" | "HEAD", limit: number) => Promise<BrowserHttpResponse>;
@@ -79,7 +82,9 @@ function errorLocation(error: Error, origin: URL): string {
   return "";
 }
 
-async function inspectPage(browser: Browser, origin: URL, path: string, transport: Transport, publicPreview: boolean): Promise<BrowserPageResult> {
+type Progress = (stage: BrowserAuditStage) => void;
+
+async function inspectPage(browser: Browser, origin: URL, path: string, transport: Transport, publicPreview: boolean, progress?: Progress): Promise<BrowserPageResult> {
   const target = new URL(path, origin);
   let context: BrowserContext | null = null;
   const issues = new Map<string, BrowserIssue>();
@@ -100,7 +105,7 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   const deadline = AbortSignal.timeout(10_000);
 
   try {
-    context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+    context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false, viewport: progress ? DESKTOP_VIEWPORT : undefined });
     await context.routeWebSocket("**/*", async (socket) => {
       result.skippedRequests++;
       await socket.close();
@@ -184,10 +189,15 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
     try {
       const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 8000 });
       if (response) result.status = response.status();
+      if (response) progress?.("opening");
       if (result.status && result.status >= 200 && result.status < 300) {
         await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
+        progress?.("resources");
         await page.waitForTimeout(450);
         const rendered = new URL(page.url());
+        if (publicPreview && rendered.origin === origin.origin) {
+          result.renderedChecks = await inspectRenderedPage(page).catch(() => undefined);
+        }
         if (!publicPreview && rendered.origin === origin.origin) {
           result.finalAddress = browserDisplayAddress(rendered.href);
           const hrefs = await page.locator("a[href]").evaluateAll((elements) =>
@@ -195,6 +205,16 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
               element instanceof HTMLAnchorElement && !element.hasAttribute("download") ? [element.href] : []));
           result.links = [...new Set(hrefs.map((link) => browserNavigationPath(link, rendered))
             .filter((link): link is string => link !== null && link !== rendered.pathname))];
+        }
+        progress?.("errors");
+        if (progress) {
+          const capture = await createScreenshotCapture(page);
+          const desktop = await capture();
+          await page.setViewportSize(MOBILE_VIEWPORT);
+          await page.waitForTimeout(100);
+          const mobile = await capture();
+          result.screenshots = { desktop, mobile };
+          if (desktop && mobile) progress("screenshots");
         }
       }
     } catch {
@@ -209,13 +229,13 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   return result;
 }
 
-async function runBrowser(origin: URL, paths: string[], transport: Transport, publicPreview: boolean) {
+async function runBrowser(origin: URL, paths: string[], transport: Transport, publicPreview: boolean, progress?: Progress) {
   const { server, address } = await denyProxy();
   let browser: Browser | null = null;
   try {
     browser = await launchBrowser(address);
     const results: BrowserPageResult[] = [];
-    for (const path of paths) results.push(await inspectPage(browser, origin, path, transport, publicPreview));
+    for (const path of paths) results.push(await inspectPage(browser, origin, path, transport, publicPreview, progress));
     return results;
   } finally {
     await browser?.close().catch(() => undefined);
@@ -228,8 +248,8 @@ export function auditBrowserPages(origin: URL, paths: string[], transport: Trans
   return runBrowser(origin, paths, transport, false);
 }
 
-export async function auditPublicBrowserPage(origin: URL, path: string, transport: Transport): Promise<BrowserPageResult> {
-  const [page] = await runBrowser(origin, [path], transport, true);
+export async function auditPublicBrowserPage(origin: URL, path: string, transport: Transport, progress?: Progress): Promise<BrowserPageResult> {
+  const [page] = await runBrowser(origin, [path], transport, true, progress);
   if (!page) throw new Error("browser_unavailable");
   return page;
 }

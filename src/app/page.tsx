@@ -3,6 +3,7 @@ import { AuditorApp } from "@/components/AuditorApp";
 import { loadRecordedReport } from "@/lib/audit/load-reports";
 import type { AuditCategory, AuditRunReport } from "@/lib/audit/types";
 import type { StandVersion } from "@/lib/public-contract";
+import { readReportRun } from "@/lib/audit/report-url";
 
 export type AuditorLang = "ru" | "en";
 
@@ -36,13 +37,14 @@ const FALLBACK_ERROR_REPORT = (version: StandVersion, errorMsg: string): AuditRu
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; tab?: string; version?: string; lang?: string }>;
+  searchParams: Promise<{ demo?: string; tab?: string; version?: string; lang?: string; url?: string; run?: string }>;
 }) {
   const params = await searchParams;
   const hdrs = await headers();
   const initialLang: AuditorLang =
     params.lang === "en" || hdrs.get("x-auditor-lang") === "en" ? "en" : "ru";
-  const initialDemoOpen = params.demo === "1";
+  const initialExternalRun = readReportRun(params.url, params.run);
+  const initialDemoOpen = !initialExternalRun && params.demo === "1";
   const initialTab: AuditCategory =
     params.tab === "security" || params.tab === "params" ? params.tab : "logic";
   const initialVersion: StandVersion = params.version === "fixed" ? "fixed" : "original";
@@ -62,6 +64,7 @@ export default async function HomePage({
       originalReport={originalReport}
       fixedReport={fixedReport}
       initialDemoOpen={initialDemoOpen}
+      initialExternalRun={initialExternalRun}
       initialTab={initialTab}
       initialVersion={initialVersion}
       initialLang={initialLang}
