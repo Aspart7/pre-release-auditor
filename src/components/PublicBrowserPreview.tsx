@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrowserCoverage, BrowserIssueList, BrowserMetrics } from "@/components/BrowserSiteAudit";
+import { BrowserCoverage, BrowserIssueList, BrowserMetrics, BrowserScreenshotImage } from "@/components/BrowserSiteAudit";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
 
@@ -65,7 +65,32 @@ export function PublicBrowserPreview({ url, lang }: { url: string | null; lang: 
               <p className="text-xs text-[#FFB45B]">{t.incomplete}</p>
             )}
             <BrowserCoverage page={response.page} lang={lang} />
+            {!!response.page.loadedTrustedAssets?.length && (
+              <details className="rounded-lg border border-[#F4F0E8]/20 p-3 text-xs" data-testid="browser-trusted-assets">
+                <summary className="cursor-pointer font-semibold">
+                  {lang === "ru" ? "Загружены проверенные файлы CDN" : "Verified CDN files loaded"} · {response.page.loadedTrustedAssets.length}
+                </summary>
+                {response.page.loadedTrustedAssets.map((address) => <p key={address} className="mt-1 break-all font-mono">{address}</p>)}
+              </details>
+            )}
             <BrowserMetrics metrics={response.page.metrics} lang={lang} />
+            {(response.page.screenshots?.desktop || response.page.screenshots?.mobile) && (
+              <details className="rounded-lg border border-[#F4F0E8]/20 p-3 text-xs" data-testid="browser-screenshots">
+                <summary className="cursor-pointer font-semibold">{lang === "ru" ? "Скриншоты страницы" : "Page screenshots"}</summary>
+                <p className="mt-2 text-[#B5B1A7]">{lang === "ru"
+                  ? "Мобильный кадр показывает ту же загрузку в узком окне браузера."
+                  : "The mobile screenshot shows the same page load in a narrower browser viewport."}</p>
+                {(["desktop", "mobile"] as const).map((device) => {
+                  const shot = response.page.screenshots?.[device];
+                  if (!shot) return null;
+                  const label = lang === "ru" ? (device === "desktop" ? "Компьютер" : "Телефон") : (device === "desktop" ? "Desktop" : "Mobile");
+                  return <figure key={device} className="mt-3">
+                    <figcaption>{label} · {shot.width}×{shot.height}</figcaption>
+                    <BrowserScreenshotImage image={shot} alt={label} />
+                  </figure>;
+                })}
+              </details>
+            )}
             {response.page.issues.length
               ? <BrowserIssueList issues={response.page.issues} lang={lang} />
               : <p>{response.page.status ? t.noIssues : t.unavailable}</p>}

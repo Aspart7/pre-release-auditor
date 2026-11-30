@@ -4,7 +4,7 @@ export type BrowserIssueKind = "navigation_http" | "navigation_failed" | "resour
 export type BrowserSkipReason =
   | "outside_origin" | "credentials" | "method" | "navigation_scope" | "request_type"
   | "action_path" | "request_budget" | "byte_budget" | "deadline" | "resource_size"
-  | "redirect_scope" | "download" | "websocket";
+  | "redirect_scope" | "download" | "websocket" | "address_unavailable" | "asset_integrity";
 
 export interface BrowserSkippedRequest {
   reason: BrowserSkipReason;
@@ -19,6 +19,15 @@ export interface BrowserIssue {
   detail?: string;
   status?: number;
   requiresConfirmation?: boolean;
+  unavailableDependency?: string;
+  observedInPartialLoad?: boolean;
+  screenshot?: BrowserScreenshot;
+}
+
+export interface BrowserScreenshot {
+  width: number;
+  height: number;
+  data: string;
 }
 
 export interface BrowserLoadMetrics {
@@ -36,6 +45,9 @@ export interface BrowserPageResult {
   issues: BrowserIssue[];
   skippedRequests: number;
   skippedDetails?: BrowserSkippedRequest[];
+  skippedByReason?: Partial<Record<BrowserSkipReason, number>>;
+  loadedTrustedAssets?: string[];
+  screenshots?: { desktop?: BrowserScreenshot; mobile?: BrowserScreenshot };
   metrics?: BrowserLoadMetrics;
   limited: boolean;
 }
