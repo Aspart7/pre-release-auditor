@@ -49,7 +49,7 @@ async function denyProxy(): Promise<{ server: Server; address: string }> {
 
 function browserEnv() {
   const env: Record<string, string> = {};
-  for (const key of ["HOME", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+  for (const key of ["FONTCONFIG_PATH", "HOME", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   return env;
@@ -57,7 +57,8 @@ function browserEnv() {
 
 async function launchBrowser(proxy: string): Promise<Browser> {
   const serverless = Boolean(process.env.VERCEL);
-  serverlessChromium.setGraphicsMode = false;
+  // Keep SwiftShader ANGLE software rendering enabled on AWS Lambda so --in-process-gpu never crashes on images/canvas.
+  serverlessChromium.setGraphicsMode = true;
   const chromePath = process.env.CHROME_PATH || (process.platform === "win32"
     ? "C:/Program Files/Google/Chrome/Application/chrome.exe"
     : "/usr/bin/chromium");
@@ -79,6 +80,7 @@ async function launchBrowser(proxy: string): Promise<Browser> {
     proxy: { server: proxy, bypass: "<-loopback>" },
     args: [
       ...baseArgs,
+      "--disable-dev-shm-usage",
       "--proxy-bypass-list=<-loopback>",
       "--disable-quic",
       "--dns-prefetch-disable",
