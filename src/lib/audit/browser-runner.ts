@@ -63,6 +63,14 @@ async function launchBrowser(proxy: string): Promise<Browser> {
     : "/usr/bin/chromium");
   const executablePath = serverless ? await serverlessChromium.executablePath() :
     existsSync(chromePath) ? chromePath : chromium.executablePath();
+  const baseArgs = serverless ? [...serverlessChromium.args] : [];
+  const extraFeatures = ["PreconnectToSearch", "NetworkPrediction", "OptimizationHints", "MediaRouter"];
+  const disableFeaturesIdx = baseArgs.findIndex((arg) => arg.startsWith("--disable-features="));
+  if (disableFeaturesIdx >= 0) {
+    baseArgs[disableFeaturesIdx] = `${baseArgs[disableFeaturesIdx]},${extraFeatures.join(",")}`;
+  } else {
+    baseArgs.push(`--disable-features=${extraFeatures.join(",")}`);
+  }
   return chromium.launch({
     executablePath,
     headless: true,
@@ -70,12 +78,11 @@ async function launchBrowser(proxy: string): Promise<Browser> {
     env: browserEnv(),
     proxy: { server: proxy, bypass: "<-loopback>" },
     args: [
-      ...(serverless ? serverlessChromium.args : []),
+      ...baseArgs,
       "--proxy-bypass-list=<-loopback>",
       "--disable-quic",
       "--dns-prefetch-disable",
       "--no-pings",
-      "--disable-features=PreconnectToSearch,NetworkPrediction,OptimizationHints,MediaRouter",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--disable-background-networking",
     ],
@@ -271,12 +278,15 @@ async function inspectPage(
       navigationErr = cause;
     }
 
+    const currentPageUrl = page.isClosed() ? "" : page.url();
     const committedOk =
+      !page.isClosed() &&
       Boolean(result.status && result.status >= 200 && result.status < 300) &&
-      (!navigationErr || (publicPreview && page.url() !== "about:blank"));
+      (!navigationErr || (publicPreview && /^https?:\/\//i.test(currentPageUrl)));
 
     if (committedOk) {
-      await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
+      try {
+        await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
       await page.waitForLoadState("networkidle", { timeout: 2200 }).catch(() => undefined);
       await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
       await page.waitForTimeout(350);
@@ -432,7 +442,12 @@ async function inspectPage(
           // Keep runtime browser audit intact even if visual snapshot fails
         }
       }
-    } else if (navigationErr) {
+      } catch (postErr) {
+        if (!navigationErr) navigationErr = postErr;
+      }
+    }
+
+    if (navigationErr && !(publicPreview && result.firstScreen)) {
       if (!skippedNavigation && !result.limited && ![...issues.values()].some((issue) => issue.kind === "navigation_http")) {
         add({
           kind: "navigation_failed",

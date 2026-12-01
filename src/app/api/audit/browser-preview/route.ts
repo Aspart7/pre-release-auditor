@@ -120,7 +120,18 @@ export async function POST(request: Request) {
   if (!initialPath) return respond({ ok: false, error: "restricted_url" }, 400);
   if (!reserve(request, url.hostname)) return respond({ ok: false, error: "busy" }, 429);
   try {
-    const { finalUrl, address } = await resolveCanonicalTarget(url, AbortSignal.timeout(4500));
+    let finalUrl = url;
+    let address: PublicAddress;
+    try {
+      const resolved = await resolveCanonicalTarget(url, AbortSignal.timeout(6000));
+      finalUrl = resolved.finalUrl;
+      address = resolved.address;
+    } catch (canonErr) {
+      if (canonErr instanceof PublicAuditError && canonErr.code === "restricted_url") {
+        throw canonErr;
+      }
+      address = await resolvePublicAddress(url, AbortSignal.timeout(4000));
+    }
     const origin = new URL(finalUrl.origin);
     const path = browserNavigationPath(finalUrl.href, origin);
     if (!path) return respond({ ok: false, error: "restricted_url" }, 400);
