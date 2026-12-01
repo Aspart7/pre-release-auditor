@@ -57,14 +57,16 @@ function browserEnv() {
 
 async function launchBrowser(proxy: string): Promise<Browser> {
   const serverless = Boolean(process.env.VERCEL);
-  // Keep SwiftShader ANGLE software rendering enabled on AWS Lambda so --in-process-gpu never crashes on images/canvas.
-  serverlessChromium.setGraphicsMode = true;
+  // Use Chromium's fast Skia 2D CPU software rasterizer (--disable-gpu) on Lambda to avoid SwiftShader slowdown and GPU-thread crashes.
+  serverlessChromium.setGraphicsMode = false;
   const chromePath = process.env.CHROME_PATH || (process.platform === "win32"
     ? "C:/Program Files/Google/Chrome/Application/chrome.exe"
     : "/usr/bin/chromium");
   const executablePath = serverless ? await serverlessChromium.executablePath() :
     existsSync(chromePath) ? chromePath : chromium.executablePath();
-  const baseArgs = serverless ? [...serverlessChromium.args] : [];
+  const baseArgs = serverless
+    ? serverlessChromium.args.filter((arg) => arg !== "--in-process-gpu" && arg !== "--ignore-gpu-blocklist")
+    : [];
   const extraFeatures = ["PreconnectToSearch", "NetworkPrediction", "OptimizationHints", "MediaRouter"];
   const disableFeaturesIdx = baseArgs.findIndex((arg) => arg.startsWith("--disable-features="));
   if (disableFeaturesIdx >= 0) {
@@ -80,6 +82,7 @@ async function launchBrowser(proxy: string): Promise<Browser> {
     proxy: { server: proxy, bypass: "<-loopback>" },
     args: [
       ...baseArgs,
+      ...(serverless ? ["--disable-gpu"] : []),
       "--disable-dev-shm-usage",
       "--proxy-bypass-list=<-loopback>",
       "--disable-quic",
@@ -140,6 +143,7 @@ async function inspectPage(
     context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: 1,
+      reducedMotion: publicPreview ? "reduce" : "no-preference",
       serviceWorkers: "block",
       acceptDownloads: false,
     });
@@ -437,13 +441,24 @@ async function inspectPage(
               };
             }, abortedList);
 
-          const shotBuf = await page.screenshot({
-            type: "jpeg",
-            quality: 76,
-            fullPage: false,
-            animations: "disabled",
-            timeout: 6000,
-          });
+          let shotBuf: Buffer;
+          try {
+            shotBuf = await page.screenshot({
+              type: "jpeg",
+              quality: 76,
+              fullPage: false,
+              animations: "disabled",
+              timeout: 9000,
+            });
+          } catch {
+            const cdp = await context.newCDPSession(page);
+            const captured = (await cdp.send("Page.captureScreenshot", {
+              format: "jpeg",
+              quality: 76,
+            })) as { data: string };
+            await cdp.detach().catch(() => undefined);
+            shotBuf = Buffer.from(captured.data, "base64");
+          }
           const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
           result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl, {
             skippedRequests: result.skippedRequests,
