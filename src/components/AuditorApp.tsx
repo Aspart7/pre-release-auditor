@@ -56,6 +56,7 @@ interface AuditorAppProps {
   initialTab: AuditCategory;
   initialVersion: StandVersion;
   initialLang: AuditorLang;
+  initialUrl?: string;
   reportValidationError: string | null;
 }
 
@@ -124,6 +125,7 @@ export function AuditorApp({
   initialTab,
   initialVersion,
   initialLang,
+  initialUrl = "",
   reportValidationError,
 }: AuditorAppProps) {
   const [lang, setLang] = useState<AuditorLang>(initialLang);
@@ -464,8 +466,8 @@ export function AuditorApp({
               </p>
               <p className="truncate font-mono text-[10px] text-[#8E8B82]">
                 {isEn
-                  ? "Test Stand Kaspian Flow · /stand/original & /stand/fixed"
-                  : "Тестовый сайт Kaspian Flow · /stand/original и /stand/fixed"}
+                  ? "Live Chromium · OWASP AppSec · First-Screen UX 1280×800"
+                  : "Живой Chromium · OWASP AppSec · UX первого экрана 1280×800"}
               </p>
             </div>
           </div>
@@ -491,15 +493,26 @@ export function AuditorApp({
               ))}
             </div>
 
-            <a
-              href={`/stand/${version}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
-            >
-              <span>{isEn ? `Test stand (${version})` : `Тестовый сайт (${version})`}</span>
-              <ExternalLink className="h-3.5 w-3.5 text-[#FFB45B]" />
-            </a>
+            {!reportStarted ? (
+              <button
+                type="button"
+                onClick={() => handleOpenVersion("original")}
+                className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
+              >
+                <Play className="h-3 w-3 text-[#FFB45B]" />
+                <span>{isEn ? "Kaspian Flow (0 → 1)" : "Кейс Kaspian Flow (0 → 1)"}</span>
+              </button>
+            ) : (
+              <a
+                href={`/stand/${version}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
+              >
+                <span>{isEn ? `Test stand (${version})` : `Тестовый сайт (${version})`}</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#FFB45B]" />
+              </a>
+            )}
             <a
               href="https://github.com/Aspart7/pre-release-auditor"
               target="_blank"
@@ -527,7 +540,13 @@ export function AuditorApp({
           </div>
         )}
 
-        {!reportStarted && <PublicUrlAudit lang={lang} />}
+        {!reportStarted && (
+          <PublicUrlAudit
+            lang={lang}
+            initialUrl={initialUrl}
+            onOpenDemo={(v) => handleOpenVersion(v ?? "original")}
+          />
+        )}
 
         {!reportStarted ? (
           /* Initial Focused Entry: 2 Concise Sentences + See the Failure / See the Fix */

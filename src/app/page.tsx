@@ -36,7 +36,7 @@ const FALLBACK_ERROR_REPORT = (version: StandVersion, errorMsg: string): AuditRu
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; tab?: string; version?: string; lang?: string }>;
+  searchParams: Promise<{ demo?: string; tab?: string; version?: string; lang?: string; url?: string }>;
 }) {
   const params = await searchParams;
   const hdrs = await headers();
@@ -46,6 +46,7 @@ export default async function HomePage({
   const initialTab: AuditCategory =
     params.tab === "security" || params.tab === "params" ? params.tab : "logic";
   const initialVersion: StandVersion = params.version === "fixed" ? "fixed" : "original";
+  const initialUrl = typeof params.url === "string" ? params.url.trim().slice(0, 2048) : "";
 
   const origLoaded = loadRecordedReport("original");
   const fixedLoaded = loadRecordedReport("fixed");
@@ -65,6 +66,7 @@ export default async function HomePage({
       initialTab={initialTab}
       initialVersion={initialVersion}
       initialLang={initialLang}
+      initialUrl={initialUrl}
       reportValidationError={
         !origLoaded.ok
           ? origLoaded.error

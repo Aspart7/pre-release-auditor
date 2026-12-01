@@ -7,6 +7,44 @@ export interface BrowserIssue {
   status?: number;
 }
 
+export type FirstScreenPinSeverity = "critical" | "warning" | "tip" | "ok";
+
+export interface FirstScreenPin {
+  id: string;
+  severity: FirstScreenPinSeverity;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  titleRu: string;
+  titleEn: string;
+  detailRu: string;
+  detailEn: string;
+  fixRu: string;
+  fixEn: string;
+}
+
+export interface FirstScreenMetrics {
+  hasH1: boolean;
+  h1Text: string | null;
+  ctaCountAboveFold: number;
+  formFieldsAboveFold: number;
+  hasMetaDescription: boolean;
+  hasOgImage: boolean;
+  hasLangAttr: boolean;
+}
+
+export interface FirstScreenAuditResult {
+  screenshotDataUrl: string;
+  viewport: { width: number; height: number };
+  pageTitle: string;
+  score: number;
+  horizontalOverflowPx: number;
+  brokenImageCount: number;
+  metrics: FirstScreenMetrics;
+  pins: FirstScreenPin[];
+}
+
 export interface BrowserPageResult {
   path: string;
   finalAddress: string;
@@ -15,6 +53,7 @@ export interface BrowserPageResult {
   issues: BrowserIssue[];
   skippedRequests: number;
   limited: boolean;
+  firstScreen?: FirstScreenAuditResult;
 }
 
 export type BrowserAuditError =

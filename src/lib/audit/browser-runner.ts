@@ -5,6 +5,7 @@ import { chromium, type Browser, type BrowserContext } from "playwright-core";
 import { browserDisplayAddress, browserNavigationPath } from "./browser-scope";
 import type { BrowserIssue, BrowserPageResult } from "./browser-types";
 import type { BrowserHttpResponse } from "./browser-http";
+import { evaluateFirstScreenUx, type DomViewportSnapshot } from "./first-screen-ux";
 import { isStatefulPublicPath } from "./public-markup";
 
 type Transport = (url: URL, signal: AbortSignal, method: "GET" | "HEAD", limit: number) => Promise<BrowserHttpResponse>;
@@ -100,7 +101,12 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   const deadline = AbortSignal.timeout(10_000);
 
   try {
-    context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+    context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+      serviceWorkers: "block",
+      acceptDownloads: false,
+    });
     await context.routeWebSocket("**/*", async (socket) => {
       result.skippedRequests++;
       await socket.close();
@@ -195,6 +201,104 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
               element instanceof HTMLAnchorElement && !element.hasAttribute("download") ? [element.href] : []));
           result.links = [...new Set(hrefs.map((link) => browserNavigationPath(link, rendered))
             .filter((link): link is string => link !== null && link !== rendered.pathname))];
+        }
+        if (publicPreview) {
+          try {
+            const snapshot = await page.evaluate((): DomViewportSnapshot => {
+              const isVisible = (el: Element): boolean => {
+                const style = window.getComputedStyle(el);
+                if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+                  return false;
+                }
+                const rect = el.getBoundingClientRect();
+                return rect.width > 4 && rect.height > 4;
+              };
+              const inFirstScreen = (rect: DOMRect) =>
+                rect.top >= -10 && rect.top < 785 && rect.left < 1275 && rect.right > 5;
+
+              const h1El = Array.from(document.querySelectorAll("h1")).find(
+                (el) => isVisible(el) && inFirstScreen(el.getBoundingClientRect())
+              );
+              const h1Rect = h1El?.getBoundingClientRect();
+
+              const ctaCandidates = Array.from(
+                document.querySelectorAll("main button, main a[href], section button, section a[href], button, a[href]")
+              ).filter((el) => {
+                if (!isVisible(el)) return false;
+                const r = el.getBoundingClientRect();
+                const inMainHeader = Boolean(el.closest("header")) && r.top < 64;
+                return !inMainHeader && r.top >= 40 && r.top < 785 && r.width >= 60 && r.height >= 28;
+              });
+              const uniqueCtas = Array.from(new Set(ctaCandidates)).slice(0, 10);
+
+              const fields = Array.from(
+                document.querySelectorAll("input, textarea, select")
+              ).filter((el) => {
+                if (!isVisible(el)) return false;
+                if (el instanceof HTMLInputElement && el.type === "hidden") return false;
+                return inFirstScreen(el.getBoundingClientRect());
+              });
+
+              const brokenImages = Array.from(document.querySelectorAll("img")).filter((img) => {
+                if (!isVisible(img)) return false;
+                return img.complete && img.naturalWidth === 0;
+              }).length;
+
+              const toItem = (el: Element) => {
+                const r = el.getBoundingClientRect();
+                const text =
+                  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+                    ? `${el.name} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""}`.trim()
+                    : (
+                        el.getAttribute("aria-label") ??
+                        (el instanceof HTMLElement ? el.innerText : el.textContent) ??
+                        ""
+                      )
+                        .replace(/\s+/g, " ")
+                        .trim();
+                return {
+                  tag: el.tagName.toLowerCase(),
+                  text: text.slice(0, 120),
+                  x: r.left,
+                  y: r.top,
+                  w: r.width,
+                  h: r.height,
+                  type: el instanceof HTMLInputElement ? el.type : undefined,
+                  required: el instanceof HTMLInputElement ? el.required : undefined,
+                };
+              };
+
+              const metaDesc = document
+                .querySelector('meta[name="description"]')
+                ?.getAttribute("content")
+                ?.trim();
+              const ogImage = document
+                .querySelector('meta[property="og:image"]')
+                ?.getAttribute("content")
+                ?.trim();
+
+              return {
+                pageTitle: (document.title ?? "").trim().slice(0, 120),
+                langAttr: (document.documentElement.getAttribute("lang") ?? "").trim(),
+                hasMetaDescription: Boolean(metaDesc && metaDesc.length > 0),
+                hasOgImage: Boolean(ogImage && ogImage.length > 0),
+                horizontalOverflowPx: Math.max(
+                  0,
+                  document.documentElement.scrollWidth - window.innerWidth
+                ),
+                brokenImageCount: brokenImages,
+                h1: h1El && h1Rect ? toItem(h1El) : null,
+                ctas: uniqueCtas.map(toItem),
+                formFields: fields.slice(0, 10).map(toItem),
+              };
+            });
+
+            const shotBuf = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
+            const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
+            result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl);
+          } catch {
+            // Keep runtime browser audit successful even if live screenshot capture fails
+          }
         }
       }
     } catch {
