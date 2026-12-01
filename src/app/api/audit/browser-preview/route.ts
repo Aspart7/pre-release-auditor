@@ -6,7 +6,7 @@ import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
 import { parsePublicTarget, PublicAuditError, resolvePublicAddress, type PublicAddress } from "@/lib/audit/public-page";
 
 export const runtime = "nodejs";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const recent = new Map<string, number>();
 let refreshAt = 0;
@@ -123,14 +123,14 @@ export async function POST(request: Request) {
     let finalUrl = url;
     let address: PublicAddress;
     try {
-      const resolved = await resolveCanonicalTarget(url, AbortSignal.timeout(6000));
+      const resolved = await resolveCanonicalTarget(url, AbortSignal.timeout(2500));
       finalUrl = resolved.finalUrl;
       address = resolved.address;
     } catch (canonErr) {
       if (canonErr instanceof PublicAuditError && canonErr.code === "restricted_url") {
         throw canonErr;
       }
-      address = await resolvePublicAddress(url, AbortSignal.timeout(4000));
+      address = await resolvePublicAddress(url, AbortSignal.timeout(2500));
     }
     const origin = new URL(finalUrl.origin);
     const path = browserNavigationPath(finalUrl.href, origin);

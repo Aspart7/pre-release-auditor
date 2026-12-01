@@ -200,7 +200,10 @@ export function PublicUrlAudit({
         body: JSON.stringify({ url: targetUrl }),
         signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(34_000)]),
       });
-      const data = (await result.json()) as PublicBrowserResponse;
+      const isJson = result.headers.get("content-type")?.toLowerCase().includes("application/json");
+      const data: PublicBrowserResponse = isJson
+        ? ((await result.json()) as PublicBrowserResponse)
+        : { ok: false, error: "browser_unavailable" };
       if (!ctrl.signal.aborted) {
         setBrowserResp(data);
       }

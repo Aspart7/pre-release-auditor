@@ -17,7 +17,7 @@ export type BrowserTransport = (
 
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const PAGE_BYTES = 12 * 1024 * 1024;
-const REQUEST_LIMIT = 72;
+const REQUEST_LIMIT = 48;
 const OBSERVED_RESOURCES = new Set(["script", "stylesheet", "image", "font", "document", "fetch", "xhr", "media"]);
 const PUBLIC_SAME_ORIGIN_ASSETS = new Set(["script", "stylesheet", "image", "font"]);
 const PUBLIC_EXTERNAL_ASSETS = new Set(["stylesheet", "image", "font"]);
@@ -134,7 +134,7 @@ async function inspectPage(
   const requestLimit = publicPreview ? REQUEST_LIMIT : REQUEST_LIMIT;
   const pageBytes = publicPreview ? PAGE_BYTES : PAGE_BYTES;
   const resourceLimit = RESOURCE_LIMIT;
-  const deadline = AbortSignal.timeout(publicPreview ? 18_000 : 10_000);
+  const deadline = AbortSignal.timeout(publicPreview ? 12_000 : 10_000);
 
   try {
     context = await browser.newContext({
@@ -212,7 +212,7 @@ async function inspectPage(
       try {
         const response = await activeTransport(
           url,
-          AbortSignal.any([deadline, AbortSignal.timeout(3400)]),
+          AbortSignal.any([deadline, AbortSignal.timeout(2400)]),
           method as "GET" | "HEAD",
           resourceLimit
         );
@@ -274,7 +274,7 @@ async function inspectPage(
 
     let navigationErr: unknown = null;
     try {
-      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 10_500 });
+      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 8000 });
       if (response) result.status = response.status();
     } catch (cause) {
       navigationErr = cause;
@@ -288,10 +288,13 @@ async function inspectPage(
 
     if (committedOk) {
       try {
-        await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
-      await page.waitForLoadState("networkidle", { timeout: 2200 }).catch(() => undefined);
-      await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
-      await page.waitForTimeout(350);
+        await page.waitForLoadState("load", { timeout: 1400 }).catch(() => undefined);
+        await page.waitForLoadState("networkidle", { timeout: 1200 }).catch(() => undefined);
+        await Promise.race([
+          page.evaluate(() => document.fonts?.ready).catch(() => undefined),
+          page.waitForTimeout(800),
+        ]);
+        await page.waitForTimeout(200);
       const rendered = new URL(page.url());
       if (!publicPreview && rendered.origin === origin.origin) {
         result.finalAddress = browserDisplayAddress(rendered.href);
@@ -434,7 +437,13 @@ async function inspectPage(
               };
             }, abortedList);
 
-          const shotBuf = await page.screenshot({ type: "jpeg", quality: 78, fullPage: false });
+          const shotBuf = await page.screenshot({
+            type: "jpeg",
+            quality: 76,
+            fullPage: false,
+            animations: "disabled",
+            timeout: 6000,
+          });
           const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
           result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl, {
             skippedRequests: result.skippedRequests,
