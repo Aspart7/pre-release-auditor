@@ -15,6 +15,26 @@
   background-size: 40px 40px;
 }
 
+@keyframes telemetryScan {
+  0% {
+    transform: translate3d(-40%, 0, 0);
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(140%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.studio-scan-line {
+  background: linear-gradient(90deg, transparent, rgba(255, 180, 91, 0.7), rgba(56, 189, 248, 0.65), transparent);
+  animation: telemetryScan 4.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

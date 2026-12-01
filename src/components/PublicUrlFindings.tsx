@@ -56,8 +56,8 @@ const securityCopy: Record<AuditorLang, Record<SecurityCheckId, CheckText>> = {
 };
 
 const statusCopy: Record<AuditorLang, Record<SecurityCheck["status"], string>> = {
-  ru: { ok: "В норме по этой проверке", review: "Проверьте настройку", not_applicable: "Не применимо", not_checked: "Не проверено" },
-  en: { ok: "Meets this check", review: "Review this setting", not_applicable: "Not applicable", not_checked: "Not checked" },
+  ru: { ok: "В норме", review: "Требует настройки", not_applicable: "Не применимо", not_checked: "Не проверено" },
+  en: { ok: "Passed", review: "Needs review", not_applicable: "Not applicable", not_checked: "Not checked" },
 };
 
 function findingEvidence(finding: PublicPageFinding, en: boolean) {
@@ -79,68 +79,120 @@ export function PublicUrlFindings({
   section?: "all" | "findings" | "security";
 }) {
   const en = lang === "en";
-  const { coverage, findings, securityChecks } = report;
+  const { coverage, findings, securityChecks, extendedSecurity } = report;
   const reviewCount = securityChecks.filter((check) => check.status === "review").length;
   const showFindings = section === "all" || section === "findings";
   const showSecurity = section === "all" || section === "security";
+
+  const coverageText = (() => {
+    if (coverage.linksFound === 0) {
+      return en
+        ? `Same-origin route links found in HTML: 0 (external & #hash links stay skipped). Static assets probed: ${coverage.assetsProbed}/${coverage.assetsFound}.`
+        : `Внутренних страниц на том же домене не найдено (внешние и #якорные ссылки не сканируются). Проверено файлов/скриптов: ${coverage.assetsProbed} из ${coverage.assetsFound}.`;
+    }
+    return en
+      ? `Sampled HTTP HEAD probes: links ${coverage.linksProbed}/${coverage.linksFound}, files ${coverage.assetsProbed}/${coverage.assetsFound} (cap 6 per kind). Unverified: ${coverage.unverified}.`
+      : `Выборочная HEAD-проверка (лимит до 6 на тип): внутренние ссылки ${coverage.linksProbed} из ${coverage.linksFound}, файлы ${coverage.assetsProbed} из ${coverage.assetsFound}. Не удалось подтвердить: ${coverage.unverified}.`;
+  })();
+
   return (
     <div className="space-y-4">
       {showFindings && (
-        <section aria-labelledby="url-audit-findings" className="space-y-3">
-          <h3 id="url-audit-findings" className="text-lg font-bold">{en ? "Links & HTML checks" : "Ссылки и HTML-разметка"}</h3>
+        <section aria-labelledby="url-audit-findings" className="space-y-3 rounded-xl border border-[#F4F0E8]/14 bg-[#0D1321] p-4">
+          <h3 id="url-audit-findings" className="text-base font-bold text-[#F4F0E8]">
+            {en ? "Links & HTML checks" : "Ссылки и HTML-разметка"}
+          </h3>
           {findings.length ? (
             <ul data-testid="public-url-findings" className="space-y-2">
               {findings.map((finding, index) => {
                 const [title, meaning, fix] = findingCopy[lang][finding.kind];
                 return (
-                  <li key={finding.kind + index} className="space-y-1 rounded-xl border border-amber-300/30 bg-[#0D1321] p-4 text-sm">
+                  <li key={finding.kind + index} className="space-y-1 rounded-xl border border-amber-300/30 bg-[#151D30] p-3.5 text-sm">
                     <p className="font-bold text-[#FFB45B]">{title}</p>
-                    <p>{meaning}</p>
+                    <p className="text-[#E3DFD6]">{meaning}</p>
                     <p className="break-all font-mono text-xs text-[#B5B1A7]">{findingEvidence(finding, en)}</p>
-                    <p><strong>{en ? "How to fix: " : "Как исправить: "}</strong>{fix}</p>
+                    <p className="text-xs text-[#D8D3C9]"><strong>{en ? "How to fix: " : "Как исправить: "}</strong>{fix}</p>
                   </li>
                 );
               })}
             </ul>
           ) : (
-            <p className="text-sm text-emerald-300">
+            <p className="text-sm font-medium text-emerald-300">
               {coverage.markup === "unavailable"
-                ? (en ? "The page did not provide HTML that could be inspected." : "Страница не отдала HTML, который удалось бы разобрать.")
-                : (en ? "No broken links, missing anchors, or broken static files found." : "Битые ссылки, пустые якоря и сломанные файлы не обнаружены.")}
+                ? (en ? "The page did not provide inspectable HTML." : "Страница не отдала HTML, который удалось бы разобрать.")
+                : (en ? "No broken links, empty anchors, or broken assets found." : "Битые ссылки, пустые якоря и сломанные статические файлы не обнаружены.")}
             </p>
           )}
           {coverage.markup !== "unavailable" && (
             <p className="text-xs leading-relaxed text-[#B5B1A7]" data-testid="public-url-coverage">
-              {en
-                ? `Sampled HTTP probes: ${coverage.linksProbed}/${coverage.linksFound} page links and ${coverage.assetsProbed}/${coverage.assetsFound} static assets verified (HEAD cap: 6 each). Unverified: ${coverage.unverified}.`
-                : `Выборочная проверка (лимит до 6 HEAD-запросов на тип): ссылки ${coverage.linksProbed} из ${coverage.linksFound}, файлы ${coverage.assetsProbed} из ${coverage.assetsFound}. Не удалось подтвердить: ${coverage.unverified}.`}
-              {coverage.markup === "partial" && (en ? " Only part of the HTML was inspected." : " Проверена часть HTML.")}
+              {coverageText}
+              {coverage.markup === "partial" && (en ? " Only the initial 192 KB HTML chunk was inspected." : " Проверены первые 192 КБ HTML.")}
             </p>
           )}
         </section>
       )}
+
       {showSecurity && (
-        <details open={reviewCount > 0 || section === "security"} className="rounded-xl border border-[#F4F0E8]/14 bg-[#0D1321] p-4">
-          <summary className="cursor-pointer font-bold" data-testid="public-url-security">
-            {en ? "OWASP Security settings" : "Настройки безопасности OWASP"} · {securityChecks.length}
-            {reviewCount > 0 && <span className="ml-2 text-xs font-semibold text-[#FFB45B]">{en ? "Review: " : "Проверить: "}{reviewCount}</span>}
-          </summary>
-          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-            {securityChecks.map((check) => {
-              const [name, fix] = securityCopy[lang][check.id];
-              return (
-                <li key={check.id} className="rounded-lg border border-[#F4F0E8]/14 p-3 text-sm">
-                  <p className="font-semibold">{name}</p>
-                  <p className={check.status === "review" ? "text-[#FFB45B]" : check.status === "ok" ? "text-emerald-300" : "text-[#B5B1A7]"}>
-                    {statusCopy[lang][check.status]}{check.count ? " · " + check.count : ""}
-                  </p>
-                  {check.addresses?.map((address) => <p key={address} className="mt-1 break-all font-mono text-xs text-[#B5B1A7]">{address}</p>)}
-                  {check.status === "review" && <p className="mt-1 text-xs leading-relaxed text-[#D8D3C9]">{fix}</p>}
-                </li>
-              );
-            })}
-          </ul>
-        </details>
+        <div className="space-y-4">
+          {extendedSecurity && (
+            <details open className="rounded-xl border border-[#F4F0E8]/14 bg-[#0D1321] p-4" data-testid="raw-security-headers">
+              <summary className="cursor-pointer font-mono text-xs font-bold uppercase tracking-wider text-emerald-300">
+                {en ? "Raw HTTP Headers Verified from Server" : "Фактические HTTP-заголовки ответа сервера"}
+              </summary>
+              {extendedSecurity.cspWeaknesses.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                  <span className="text-[#FFB45B]">{en ? "CSP notices:" : "Нюансы CSP:"}</span>
+                  {extendedSecurity.cspWeaknesses.map((w) => (
+                    <span key={w} className="rounded border border-[#FFB45B]/35 bg-[#FFB45B]/10 px-2 py-0.5 text-[#FFB45B]">
+                      {w}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <dl className="mt-3 grid gap-2 font-mono text-[11px] sm:grid-cols-2">
+                {[
+                  ["Content-Security-Policy", extendedSecurity.cspRaw],
+                  ["Strict-Transport-Security", extendedSecurity.hstsRaw],
+                  ["X-Content-Type-Options", extendedSecurity.nosniffRaw],
+                  ["X-Frame-Options", extendedSecurity.xFrameRaw],
+                  ["Referrer-Policy", extendedSecurity.referrerRaw],
+                  ["Permissions-Policy", extendedSecurity.permissionsPolicyRaw],
+                  ["Server / X-Powered-By", extendedSecurity.serverBanner],
+                  ["Access-Control-Allow-Origin", extendedSecurity.corsOrigin],
+                ].map(([name, val]) => (
+                  <div key={name} className="rounded-lg border border-[#F4F0E8]/10 bg-[#151D30]/80 px-3 py-2">
+                    <dt className="text-[#8E8B82]">{name}</dt>
+                    <dd className={`mt-0.5 break-all ${val ? "text-[#E3DFD6]" : "text-rose-300/80"}`}>
+                      {val ?? (en ? "Not sent" : "Не передан")}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
+
+          <details open={reviewCount > 0 || section === "security"} className="rounded-xl border border-[#F4F0E8]/14 bg-[#0D1321] p-4">
+            <summary className="cursor-pointer font-bold" data-testid="public-url-security">
+              {en ? "OWASP Security settings" : "Настройки безопасности OWASP"} · {securityChecks.length}
+              {reviewCount > 0 && <span className="ml-2 text-xs font-semibold text-[#FFB45B]">{en ? "Review: " : "Проверить: "}{reviewCount}</span>}
+            </summary>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+              {securityChecks.map((check) => {
+                const [name, fix] = securityCopy[lang][check.id];
+                return (
+                  <li key={check.id} className="rounded-lg border border-[#F4F0E8]/14 p-3 text-sm">
+                    <p className="font-semibold text-[#F4F0E8]">{name}</p>
+                    <p className={check.status === "review" ? "text-[#FFB45B]" : check.status === "ok" ? "text-emerald-300" : "text-[#B5B1A7]"}>
+                      {statusCopy[lang][check.status]}{check.count ? " · " + check.count : ""}
+                    </p>
+                    {check.addresses?.map((address) => <p key={address} className="mt-1 break-all font-mono text-xs text-[#B5B1A7]">{address}</p>)}
+                    {check.status === "review" && <p className="mt-1 text-xs leading-relaxed text-[#D8D3C9]">{fix}</p>}
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        </div>
       )}
     </div>
   );

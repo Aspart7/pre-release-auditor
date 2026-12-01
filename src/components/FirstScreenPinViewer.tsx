@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Eye, EyeOff, Info, ShieldCheck, Sparkles } from "lucide-react";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { FirstScreenAuditResult, FirstScreenPin, FirstScreenPinSeverity } from "@/lib/audit/browser-types";
 
@@ -65,6 +65,7 @@ export function FirstScreenPinViewer({
 }: FirstScreenPinViewerProps) {
   const en = lang === "en";
   const [selectedId, setSelectedId] = useState<string>(firstScreen.pins[0]?.id ?? "");
+  const [showPins, setShowPins] = useState(true);
 
   const activePin: FirstScreenPin | undefined =
     firstScreen.pins.find((p) => p.id === selectedId) ?? firstScreen.pins[0];
@@ -79,16 +80,13 @@ export function FirstScreenPinViewer({
   return (
     <div className="space-y-4" data-testid="first-screen-pin-viewer">
       {/* Compact Metadata & Quick Metrics Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#F4F0E8]/12 bg-[#0D1321] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono font-bold ${scoreTone}`}>
             <Sparkles className="h-3.5 w-3.5" />
             <span>
               {en ? "First-Screen UX:" : "Первый экран:"} {firstScreen.score} / 100
             </span>
-          </span>
-          <span className="rounded-lg border border-[#F4F0E8]/12 bg-[#151D30] px-2.5 py-1 font-mono text-[11px] text-[#D8D3C9]">
-            1280×800 JPEG
           </span>
           <span className="rounded-lg border border-[#F4F0E8]/12 bg-[#151D30] px-2.5 py-1 font-mono text-[11px] text-[#D8D3C9]">
             {en ? "Overflow:" : "Переполнение:"}{" "}
@@ -100,11 +98,31 @@ export function FirstScreenPinViewer({
             CTAs: {firstScreen.metrics.ctaCountAboveFold} · {en ? "Inputs:" : "Поля:"}{" "}
             {firstScreen.metrics.formFieldsAboveFold}
           </span>
+          {(!firstScreen.captureComplete || firstScreen.skippedRequests > 0) && (
+            <span className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[10.5px] text-amber-200">
+              {en
+                ? `Partial assets (${firstScreen.skippedRequests} skipped by sandbox)`
+                : `Частичная загрузка (пропущено ${firstScreen.skippedRequests})`}
+            </span>
+          )}
         </div>
 
-        <span className="font-mono text-[11px] text-[#B5B1A7]">
-          {en ? "Click any pin to inspect fix" : "Нажмите на пин, чтобы увидеть разбор"}
-        </span>
+        <button
+          type="button"
+          onClick={() => setShowPins((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#F4F0E8]/18 bg-[#151D30] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#E3DFD6] transition hover:border-[#FFB45B]"
+        >
+          {showPins ? <EyeOff className="h-3.5 w-3.5 text-[#FFB45B]" /> : <Eye className="h-3.5 w-3.5 text-emerald-400" />}
+          <span>
+            {showPins
+              ? en
+                ? "Clean screenshot"
+                : "Чистый снимок"
+              : en
+                ? "Show pins"
+                : "Показать пины"}
+          </span>
+        </button>
       </div>
 
       {/* Main Split View: Real Chromium 1280x800 Screenshot + Synchronized Pin List */}
@@ -121,7 +139,7 @@ export function FirstScreenPinViewer({
                 </span>
               </div>
               <span className="shrink-0 font-mono text-[10px] text-[#8E8B82]">
-                {en ? "Live Chromium Capture" : "Снимок Chromium"}
+                Chromium 1280×800
               </span>
             </div>
 
@@ -134,40 +152,44 @@ export function FirstScreenPinViewer({
                 className="h-full w-full object-cover object-top"
               />
 
-              {/* Subtle scrim + Highlight Boxes + Corner-offset Pins (never covering CTA labels) */}
-              <div className="pointer-events-none absolute inset-0 bg-[#0D1321]/10" />
-              {firstScreen.pins.map((pin, idx) => {
-                const isSelected = activePin?.id === pin.id;
-                const st = SEVERITY_STYLES[pin.severity];
-                const topCornerShift = pin.yPct < 6 ? "translate-y-0" : "-translate-y-1/2";
-                const leftCornerShift = pin.xPct < 5 ? "translate-x-0" : "-translate-x-1/2";
-                return (
-                  <div
-                    key={pin.id}
-                    style={{
-                      left: `${pin.xPct}%`,
-                      top: `${pin.yPct}%`,
-                      width: `${pin.wPct}%`,
-                      height: `${pin.hPct}%`,
-                    }}
-                    className={`pointer-events-none absolute rounded-lg border-2 transition-all duration-150 ${
-                      st.box
-                    } ${isSelected ? "opacity-100 ring-2 ring-white/80" : "opacity-65"}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(pin.id)}
-                      aria-label={`${idx + 1}. ${en ? pin.titleEn : pin.titleRu}`}
-                      aria-pressed={isSelected}
-                      className={`pointer-events-auto absolute left-0 top-0 inline-flex h-6 w-6 ${leftCornerShift} ${topCornerShift} items-center justify-center rounded-full border-2 font-mono text-[11px] font-extrabold shadow-lg transition-transform hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${
-                        st.pin
-                      } ${isSelected ? "scale-115 ring-2 ring-white/75" : ""}`}
-                    >
-                      {idx + 1}
-                    </button>
-                  </div>
-                );
-              })}
+              {showPins && (
+                <>
+                  <div className="pointer-events-none absolute inset-0 bg-[#0D1321]/8" />
+                  {firstScreen.pins.map((pin, idx) => {
+                    const isSelected = activePin?.id === pin.id;
+                    const st = SEVERITY_STYLES[pin.severity];
+                    // Place pin badge right above/outside top-left corner so inner CTA/H1 text stays 100% readable
+                    const topPos = pin.yPct < 5 ? "top-1" : "-top-3";
+                    const leftPos = pin.xPct < 4 ? "left-1" : "-left-2.5";
+                    return (
+                      <div
+                        key={pin.id}
+                        style={{
+                          left: `${pin.xPct}%`,
+                          top: `${pin.yPct}%`,
+                          width: `${pin.wPct}%`,
+                          height: `${pin.hPct}%`,
+                        }}
+                        className={`pointer-events-none absolute rounded-lg border-2 transition-all duration-150 ${
+                          st.box
+                        } ${isSelected ? "opacity-100 ring-2 ring-white/80" : "opacity-65"}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(pin.id)}
+                          aria-label={`${idx + 1}. ${en ? pin.titleEn : pin.titleRu}`}
+                          aria-pressed={isSelected}
+                          className={`pointer-events-auto absolute ${leftPos} ${topPos} inline-flex h-6 w-6 items-center justify-center rounded-full border-2 font-mono text-[11px] font-extrabold shadow-lg transition-transform hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${
+                            st.pin
+                          } ${isSelected ? "scale-110 ring-2 ring-white/80" : ""}`}
+                        >
+                          {idx + 1}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -179,6 +201,7 @@ export function FirstScreenPinViewer({
             const title = en ? pin.titleEn : pin.titleRu;
             const detail = en ? pin.detailEn : pin.detailRu;
             const fix = en ? pin.fixEn : pin.fixRu;
+            const isOk = pin.severity === "ok";
 
             return (
               <div
@@ -215,10 +238,23 @@ export function FirstScreenPinViewer({
                 {isSelected && (
                   <div className="space-y-2 border-t border-[#F4F0E8]/10 px-3 pb-3 pt-2 text-xs">
                     <p className="leading-relaxed text-[#D8D3C9]">{detail}</p>
-                    <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-2 text-[#E3DFD6]">
-                      <span className="font-mono text-[10px] font-bold uppercase text-emerald-300">
-                        {en ? "Recommendation: " : "Как улучшить: "}
-                      </span>
+                    <div
+                      className={`rounded-lg border px-2.5 py-2 text-[#E3DFD6] ${
+                        isOk
+                          ? "border-emerald-500/25 bg-emerald-500/8"
+                          : "border-[#FFB45B]/30 bg-[#FFB45B]/8"
+                      }`}
+                    >
+                      {isOk ? (
+                        <span className="mr-1.5 inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase text-emerald-300">
+                          <ShieldCheck className="h-3 w-3" />
+                          {en ? "Verified:" : "Подтверждено:"}
+                        </span>
+                      ) : (
+                        <span className="mr-1.5 font-mono text-[10px] font-bold uppercase text-[#FFB45B]">
+                          {en ? "Fix:" : "Как исправить:"}
+                        </span>
+                      )}
                       <span>{fix}</span>
                     </div>
                   </div>

@@ -47,6 +47,11 @@ describe("Unified OWASP security grade & fix snippets", () => {
     expect(summary.grade).toBe("C");
     expect(summary.review).toBe(4);
 
+    // Extra CSP weakness deduction when wildcard * and unsafe-eval are present
+    const weakCspSummary = computeSecurityGrade(checks, ["wildcard_*", "unsafe-eval"]);
+    expect(weakCspSummary.score).toBe(46);
+    expect(weakCspSummary.grade).toBe("D");
+
     const snippets = buildSecurityFixSnippets(checks);
     expect(snippets.missingIds).toEqual(["csp", "nosniff", "framing", "referrer"]);
     expect(snippets.nextConfig).toContain("Content-Security-Policy");

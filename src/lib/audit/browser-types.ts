@@ -41,6 +41,8 @@ export interface FirstScreenAuditResult {
   score: number;
   horizontalOverflowPx: number;
   brokenImageCount: number;
+  captureComplete: boolean;
+  skippedRequests: number;
   metrics: FirstScreenMetrics;
   pins: FirstScreenPin[];
 }

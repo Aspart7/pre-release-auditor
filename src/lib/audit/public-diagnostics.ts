@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { displayPageAddress, type MarkupScan, type PageProbe } from "./public-markup";
 import type {
+  ExtendedSecurityTelemetry,
   PageCoverage,
   PublicPageFinding,
   PublicPageReport,
@@ -72,6 +73,31 @@ export function inspectProtection(
     markupCheck("form_transport", markup?.insecureForms, Boolean(markup?.formCount)),
     markupCheck("password_method", markup?.passwordsInUrl, Boolean(markup?.formCount)),
   ];
+}
+
+export function inspectExtendedSecurity(headers: IncomingHttpHeaders): ExtendedSecurityTelemetry {
+  const cspRaw = readHeader(headers, "content-security-policy") || null;
+  const cspWeaknesses: string[] = [];
+  if (cspRaw) {
+    const lower = cspRaw.toLowerCase();
+    if (/(?:^|[\s;])\*+(?:$|[\s;])/.test(lower)) cspWeaknesses.push("wildcard_*");
+    if (lower.includes("'unsafe-eval'")) cspWeaknesses.push("unsafe-eval");
+    if (!/\bframe-ancestors\b/.test(lower)) cspWeaknesses.push("missing_frame-ancestors");
+    if (!/\bobject-src\b/.test(lower)) cspWeaknesses.push("missing_object-src");
+  }
+
+  const serverParts = [readHeader(headers, "server"), readHeader(headers, "x-powered-by")].filter(Boolean);
+  return {
+    cspRaw: cspRaw ? cspRaw.slice(0, 600) : null,
+    cspWeaknesses,
+    hstsRaw: readHeader(headers, "strict-transport-security").slice(0, 180) || null,
+    nosniffRaw: readHeader(headers, "x-content-type-options").slice(0, 80) || null,
+    xFrameRaw: readHeader(headers, "x-frame-options").slice(0, 80) || null,
+    referrerRaw: readHeader(headers, "referrer-policy").slice(0, 120) || null,
+    permissionsPolicyRaw: readHeader(headers, "permissions-policy").slice(0, 220) || null,
+    serverBanner: serverParts.length ? serverParts.join(" · ").slice(0, 160) : null,
+    corsOrigin: readHeader(headers, "access-control-allow-origin").slice(0, 160) || null,
+  };
 }
 
 type HeadResponse = { status: number; headers: IncomingHttpHeaders };

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { readBrowserResponse } from "@/lib/audit/browser-http";
-import { auditPublicBrowserPage } from "@/lib/audit/browser-runner";
+import { auditPublicBrowserPage, type BrowserTransport } from "@/lib/audit/browser-runner";
 import { browserNavigationPath } from "@/lib/audit/browser-scope";
 import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
-import { parsePublicTarget, PublicAuditError, resolvePublicAddress } from "@/lib/audit/public-page";
+import { parsePublicTarget, PublicAuditError, resolvePublicAddress, type PublicAddress } from "@/lib/audit/public-page";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -30,6 +30,39 @@ function respond(data: PublicBrowserResponse, status = 200) {
   return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+/**
+ * Create an SSRF-safe read-only transport for cross-origin static assets (CSS, images, fonts)
+ * with per-hostname public IP resolution cache and up to 2 safe public redirects.
+ */
+function createSafeExternalAssetTransport(): BrowserTransport {
+  const hostCache = new Map<string, Promise<PublicAddress>>();
+
+  const resolveHost = (hostUrl: URL, deadline: AbortSignal): Promise<PublicAddress> => {
+    const existing = hostCache.get(hostUrl.hostname);
+    if (existing) return existing;
+    if (hostCache.size >= 16) {
+      return Promise.reject(new Error("external_host_limit"));
+    }
+    const p = resolvePublicAddress(hostUrl, AbortSignal.any([deadline, AbortSignal.timeout(2200)]));
+    hostCache.set(hostUrl.hostname, p);
+    return p;
+  };
+
+  return async (target, deadline, method, bytes) => {
+    let current = parsePublicTarget(target.href);
+    for (let hop = 0; hop < 3; hop++) {
+      const addr = await resolveHost(current, deadline);
+      const res = await readBrowserResponse(current, addr, deadline, method, bytes);
+      if (res.status >= 300 && res.status < 400 && res.headers.location) {
+        current = parsePublicTarget(res.headers.location, current);
+        continue;
+      }
+      return res;
+    }
+    throw new Error("external_redirect_loop");
+  };
+}
+
 export async function POST(request: Request) {
   const site = request.headers.get("sec-fetch-site");
   if ((site && site !== "same-origin" && site !== "none") ||
@@ -54,8 +87,13 @@ export async function POST(request: Request) {
   if (!reserve(request, url.hostname)) return respond({ ok: false, error: "busy" }, 429);
   try {
     const address = await resolvePublicAddress(origin, AbortSignal.timeout(3000));
-    const page = await auditPublicBrowserPage(origin, path, (target, deadline, method, bytes) =>
-      readBrowserResponse(target, address, deadline, method, bytes));
+    const externalTransport = createSafeExternalAssetTransport();
+    const page = await auditPublicBrowserPage(
+      origin,
+      path,
+      (target, deadline, method, bytes) => readBrowserResponse(target, address, deadline, method, bytes),
+      externalTransport
+    );
     return respond({ ok: true, page });
   } catch (error) {
     if (error instanceof PublicAuditError && error.code === "restricted_url") {

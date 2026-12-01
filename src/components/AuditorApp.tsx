@@ -10,13 +10,9 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
-  Code2,
   Database,
   ExternalLink,
   HelpCircle,
-  Lock,
-  MousePointerClick,
-  Play,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -466,13 +462,44 @@ export function AuditorApp({
               </p>
               <p className="truncate font-mono text-[10px] text-[#8E8B82]">
                 {isEn
-                  ? "Live Chromium · OWASP AppSec · First-Screen UX 1280×800"
-                  : "Живой Chromium · OWASP AppSec · UX первого экрана 1280×800"}
+                  ? "Live Chromium · OWASP AppSec · E2E Form Lab"
+                  : "Живой Chromium · OWASP AppSec · Лаборатория форм"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Unified Mode Switcher: Live URL Scanner vs E2E Form Lab (0 -> 1) */}
+            <div
+              role="group"
+              aria-label={isEn ? "Auditor mode" : "Режим аудитора"}
+              className="flex items-center rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] p-0.5 font-mono text-[11px] font-bold"
+            >
+              <button
+                type="button"
+                aria-pressed={!reportStarted}
+                onClick={() => {
+                  setReportStarted(false);
+                  syncUrl({ lang, demo: false, tab: activeTab, version });
+                }}
+                className={`min-h-[30px] rounded-lg px-2.5 ${
+                  !reportStarted ? "bg-[#FFB45B] text-[#101625]" : "text-[#B5B1A7] hover:text-[#F4F0E8]"
+                }`}
+              >
+                {isEn ? "Live URL Studio" : "Живой аудит URL"}
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportStarted}
+                onClick={() => handleOpenVersion("original")}
+                className={`min-h-[30px] rounded-lg px-2.5 ${
+                  reportStarted ? "bg-[#FFB45B] text-[#101625]" : "text-[#B5B1A7] hover:text-[#F4F0E8]"
+                }`}
+              >
+                {isEn ? "E2E Form Lab (0 → 1)" : "Лаборатория форм (0 → 1)"}
+              </button>
+            </div>
+
             <div
               role="group"
               aria-label={isEn ? "Switch language" : "Переключить язык"}
@@ -493,23 +520,14 @@ export function AuditorApp({
               ))}
             </div>
 
-            {!reportStarted ? (
-              <button
-                type="button"
-                onClick={() => handleOpenVersion("original")}
-                className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
-              >
-                <Play className="h-3 w-3 text-[#FFB45B]" />
-                <span>{isEn ? "Kaspian Flow (0 → 1)" : "Кейс Kaspian Flow (0 → 1)"}</span>
-              </button>
-            ) : (
+            {reportStarted && (
               <a
                 href={`/stand/${version}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="auditor-ui-transition hidden items-center gap-1 rounded-xl border border-[#F4F0E8]/15 bg-[#151D30] px-3 py-1.5 font-mono text-[#E3DFD6] hover:border-[#FFB45B]/50 sm:inline-flex"
               >
-                <span>{isEn ? `Test stand (${version})` : `Тестовый сайт (${version})`}</span>
+                <span>{isEn ? `Stand (${version})` : `Стенд (${version})`}</span>
                 <ExternalLink className="h-3.5 w-3.5 text-[#FFB45B]" />
               </a>
             )}
@@ -540,98 +558,10 @@ export function AuditorApp({
           </div>
         )}
 
-        {!reportStarted && (
-          <PublicUrlAudit
-            lang={lang}
-            initialUrl={initialUrl}
-            onOpenDemo={(v) => handleOpenVersion(v ?? "original")}
-          />
-        )}
-
         {!reportStarted ? (
-          /* Initial Focused Entry: 2 Concise Sentences + See the Failure / See the Fix */
-          <section className="rounded-3xl border border-[#F4F0E8]/14 bg-[#151D30] p-6 shadow-2xl sm:p-10">
-            <div className="max-w-3xl space-y-5">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#FFB45B]">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>
-                  {isEn
-                    ? "Kaspian Flow Test Stand · Form, Security & Protection"
-                    : "Тестовый сайт Kaspian Flow · Форма, риски безопасности и настройки"}
-                </span>
-              </span>
-
-              <h2 className="font-display text-2xl font-bold tracking-tight text-[#F4F0E8] sm:text-3xl">
-                {isEn ? "Try the Kaspian Flow demo" : "Попробуйте демо Kaspian Flow"}
-              </h2>
-
-              <p className="text-base leading-relaxed text-[#E3DFD6] sm:text-lg">
-                {isEn
-                  ? "The test form said the request was sent. Check what the server actually saved and compare it with the fixed build."
-                  : "На тестовом сайте форма сообщила, что заявка отправлена. Проверьте, что сохранилось на сервере, и сравните с исправленной версией."}
-              </p>
-
-              <div className="grid gap-3 pt-1 sm:grid-cols-3">
-                <div className="rounded-2xl border border-[#FFB45B]/35 bg-[#0D1321] p-4">
-                  <MousePointerClick className="h-5 w-5 text-[#FFB45B]" />
-                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    {isEn ? "1. Form" : "1. Форма"}
-                  </h3>
-                  <p className="mt-1 text-xs text-[#B5B1A7]">
-                    {isEn
-                      ? "Compares the green submit banner against what server storage actually saved (0 vs 1)."
-                      : "Сравнивает зелёный ответ формы с тем, сколько записей реально попало в хранилище (0 или 1)."}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
-                  <Code2 className="h-5 w-5 text-[#FFB45B]" />
-                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    {isEn ? "2. Security risks" : "2. Риски безопасности"}
-                  </h3>
-                  <p className="mt-1 text-xs text-[#B5B1A7]">
-                    {isEn
-                      ? "Checks public API payloads for hidden internal fields and flags a vulnerable lockfile package."
-                      : "Ищет лишние внутренние поля в публичном API и уязвимый пакет в тестовом lockfile."}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321] p-4">
-                  <Lock className="h-5 w-5 text-[#FFB45B]" />
-                  <h3 className="mt-2 font-display text-sm font-bold text-[#F4F0E8]">
-                    {isEn ? "3. Protection settings" : "3. Настройки защиты"}
-                  </h3>
-                  <p className="mt-1 text-xs text-[#B5B1A7]">
-                    {isEn
-                      ? "Verifies live HTTP headers on the stand: cookie flags, strict CSP directives, and nosniff."
-                      : "Проверяет живые HTTP-настройки стенда: атрибуты cookie, строгую CSP и защиту nosniff."}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenVersion("original")}
-                  data-testid="start-demo-audit-btn"
-                  className="auditor-ui-transition inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#FFB45B] px-6 py-3 text-sm font-bold text-[#101625] shadow-lg hover:bg-[#ffc37a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B]"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>{isEn ? "See the failure" : "Посмотреть сбой"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenVersion("fixed")}
-                  data-testid="start-fixed-audit-btn"
-                  className="auditor-ui-transition inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#F4F0E8]/25 bg-[#0D1321] px-6 py-3 text-sm font-bold text-[#F4F0E8] hover:border-[#FFB45B] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B]"
-                >
-                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                  <span>{isEn ? "See the fix" : "Посмотреть исправление"}</span>
-                </button>
-              </div>
-            </div>
-          </section>
+          <PublicUrlAudit lang={lang} initialUrl={initialUrl} />
         ) : (
-          /* Interactive Report View */
+          /* Interactive E2E Form Lab Report View */
           <div className="space-y-6">
             {/* Top Report Bar: Clear Source Attribution + Version Toggle + 4 Explicit Counters */}
             <section className="rounded-2xl border border-[#F4F0E8]/14 bg-[#151D30] p-4 sm:p-5">

@@ -45,7 +45,8 @@ function toPctBox(el: Pick<ExtractedViewportElement, "x" | "y" | "w" | "h">): {
  */
 export function evaluateFirstScreenUx(
   snapshot: DomViewportSnapshot,
-  screenshotDataUrl: string
+  screenshotDataUrl: string,
+  meta?: { skippedRequests?: number; limited?: boolean }
 ): FirstScreenAuditResult {
   let score = 100;
   const pins: FirstScreenPin[] = [];
@@ -245,6 +246,8 @@ export function evaluateFirstScreenUx(
     score: Math.max(0, Math.min(100, score)),
     horizontalOverflowPx: snapshot.horizontalOverflowPx,
     brokenImageCount: snapshot.brokenImageCount,
+    captureComplete: !meta?.limited,
+    skippedRequests: meta?.skippedRequests ?? 0,
     metrics: {
       hasH1: Boolean(snapshot.h1),
       h1Text: snapshot.h1?.text ?? null,

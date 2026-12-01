@@ -21,6 +21,18 @@ export interface SecurityCheck {
   addresses?: string[];
 }
 
+export interface ExtendedSecurityTelemetry {
+  cspRaw: string | null;
+  cspWeaknesses: string[];
+  hstsRaw: string | null;
+  nosniffRaw: string | null;
+  xFrameRaw: string | null;
+  referrerRaw: string | null;
+  permissionsPolicyRaw: string | null;
+  serverBanner: string | null;
+  corsOrigin: string | null;
+}
+
 export interface PublicPageFinding {
   kind: "page_error" | "broken_link" | "broken_asset" | "bad_asset_type" | "missing_anchor" | "empty_link" | "missing_submit";
   address: string;
@@ -56,6 +68,7 @@ export interface PublicPageReport {
   findings: PublicPageFinding[];
   securityChecks: SecurityCheck[];
   coverage: PageCoverage;
+  extendedSecurity?: ExtendedSecurityTelemetry;
 }
 
 export type PublicAuditResponse =

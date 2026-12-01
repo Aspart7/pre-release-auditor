@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { request as requestHttp, type IncomingHttpHeaders } from "node:http";
 import { request as requestHttps } from "node:https";
 import { BlockList, isIP } from "node:net";
-import { inspectPageLinks, inspectProtection, readHeader } from "./public-diagnostics";
+import { inspectExtendedSecurity, inspectPageLinks, inspectProtection, readHeader } from "./public-diagnostics";
 import { analyzePageMarkup, displayPageAddress } from "./public-markup";
 import type { PublicAuditErrorCode, PublicPageReport } from "./public-page-types";
 
@@ -250,6 +250,7 @@ export async function auditPublicPage(
       findings,
       coverage,
       securityChecks: inspectProtection(https, headers, observations, markup),
+      extendedSecurity: inspectExtendedSecurity(headers),
     };
   }
 }

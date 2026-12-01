@@ -8,35 +8,42 @@ import type { BrowserHttpResponse } from "./browser-http";
 import { evaluateFirstScreenUx, type DomViewportSnapshot } from "./first-screen-ux";
 import { isStatefulPublicPath } from "./public-markup";
 
-type Transport = (url: URL, signal: AbortSignal, method: "GET" | "HEAD", limit: number) => Promise<BrowserHttpResponse>;
+export type BrowserTransport = (
+  url: URL,
+  signal: AbortSignal,
+  method: "GET" | "HEAD",
+  limit: number
+) => Promise<BrowserHttpResponse>;
+
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const PAGE_BYTES = 12 * 1024 * 1024;
-const REQUEST_LIMIT = 65;
+const REQUEST_LIMIT = 72;
 const OBSERVED_RESOURCES = new Set(["script", "stylesheet", "image", "font", "document", "fetch", "xhr", "media"]);
-const PUBLIC_PAGE_ASSETS = new Set(["script", "stylesheet", "image", "font"]);
+const PUBLIC_SAME_ORIGIN_ASSETS = new Set(["script", "stylesheet", "image", "font"]);
+const PUBLIC_EXTERNAL_ASSETS = new Set(["stylesheet", "image", "font"]);
 
 async function denyProxy(): Promise<{ server: Server; address: string }> {
   const server = createServer((_request, response) => {
     response.writeHead(403, { Connection: "close" }).end();
   });
-  server.on("connect", (_request, socket) => socket.destroy());
-  server.on("upgrade", (_request, socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject).listen(0, "127.0.0.1", resolve);
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
   });
-  const binding = server.address();
-  if (typeof binding !== "object" || !binding) {
+  const port = server.address();
+  if (!port || typeof port === "string") {
     server.close();
     throw new Error("proxy_unavailable");
   }
-  return { server, address: "http://127.0.0.1:" + binding.port };
+  return { server, address: `http://127.0.0.1:${port.port}` };
 }
 
-function browserEnv(): Record<string, string> {
-  return Object.fromEntries(
-    ["PATH", "SystemRoot", "WINDIR", "TMP", "TEMP", "HOME", "TMPDIR", "LD_LIBRARY_PATH", "FONTCONFIG_PATH"]
-      .flatMap((key) => process.env[key] ? [[key, process.env[key]!]] : []),
-  );
+function browserEnv() {
+  const env: Record<string, string> = {};
+  for (const key of ["HOME", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
 }
 
 async function launchBrowser(proxy: string): Promise<Browser> {
@@ -80,7 +87,14 @@ function errorLocation(error: Error, origin: URL): string {
   return "";
 }
 
-async function inspectPage(browser: Browser, origin: URL, path: string, transport: Transport, publicPreview: boolean): Promise<BrowserPageResult> {
+async function inspectPage(
+  browser: Browser,
+  origin: URL,
+  path: string,
+  transport: BrowserTransport,
+  publicPreview: boolean,
+  externalTransport?: BrowserTransport
+): Promise<BrowserPageResult> {
   const target = new URL(path, origin);
   let context: BrowserContext | null = null;
   const issues = new Map<string, BrowserIssue>();
@@ -95,10 +109,11 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   let transferred = 0;
   let skippedNavigation = false;
   const navigationPaths = new Set([path]);
-  const requestLimit = publicPreview ? 24 : REQUEST_LIMIT;
-  const pageBytes = publicPreview ? 5 * 1024 * 1024 : PAGE_BYTES;
-  const resourceLimit = publicPreview ? 1024 * 1024 : RESOURCE_LIMIT;
-  const deadline = AbortSignal.timeout(10_000);
+  const sandboxAbortedUrls = new Set<string>();
+  const requestLimit = publicPreview ? REQUEST_LIMIT : REQUEST_LIMIT;
+  const pageBytes = publicPreview ? PAGE_BYTES : PAGE_BYTES;
+  const resourceLimit = RESOURCE_LIMIT;
+  const deadline = AbortSignal.timeout(publicPreview ? 15_000 : 10_000);
 
   try {
     context = await browser.newContext({
@@ -122,30 +137,68 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
     await context.route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.protocol === "data:" || url.protocol === "blob:") {
+        await route.continue().catch(() => undefined);
+        return;
+      }
       const method = request.method();
+      const resType = request.resourceType();
       let navigation = request.isNavigationRequest();
       if (navigation) {
         try { navigation = request.frame() === page.mainFrame(); } catch {}
       }
-      const pathInScope = navigation ? navigationPaths.has(url.pathname) : PUBLIC_PAGE_ASSETS.has(request.resourceType());
-      const permitted = url.origin === origin.origin && !url.username && !url.password &&
+
+      const isSameOrigin = url.origin === origin.origin;
+      const cleanProtocol = url.protocol === "http:" || url.protocol === "https:";
+      const cleanAuthority = !url.username && !url.password && !url.port;
+      const safePath = !isStatefulPublicPath(url.pathname);
+
+      let activeTransport: BrowserTransport | null = null;
+      let countsTowardLimit = false;
+
+      if (isSameOrigin && cleanAuthority && (method === "GET" || method === "HEAD")) {
+        const pathInScope = navigation ? navigationPaths.has(url.pathname) : PUBLIC_SAME_ORIGIN_ASSETS.has(resType);
+        const navOk = !navigation || browserNavigationPath(url.href, origin) !== null;
+        if (navOk && (!publicPreview || (pathInScope && safePath))) {
+          activeTransport = transport;
+          countsTowardLimit = true;
+        }
+      } else if (
+        publicPreview &&
+        externalTransport &&
+        !navigation &&
+        cleanProtocol &&
+        cleanAuthority &&
         (method === "GET" || method === "HEAD") &&
-        (!navigation || browserNavigationPath(url.href, origin) !== null) &&
-        (!publicPreview || (pathInScope && !isStatefulPublicPath(url.pathname)));
-      if (!permitted || requested >= requestLimit || transferred >= pageBytes || deadline.aborted) {
+        PUBLIC_EXTERNAL_ASSETS.has(resType) &&
+        safePath
+      ) {
+        activeTransport = externalTransport;
+        countsTowardLimit = true;
+      }
+
+      if (!activeTransport || requested >= requestLimit || transferred >= pageBytes || deadline.aborted) {
         result.skippedRequests++;
-        result.limited ||= permitted;
+        result.limited ||= Boolean(activeTransport);
         skippedNavigation ||= navigation;
+        sandboxAbortedUrls.add(url.href);
         await route.abort().catch(() => undefined);
         return;
       }
-      requested++;
+
+      if (countsTowardLimit) requested++;
       const address = browserDisplayAddress(url.href);
       try {
-        const response = await transport(url, AbortSignal.any([deadline, AbortSignal.timeout(3600)]), method, resourceLimit);
+        const response = await activeTransport(
+          url,
+          AbortSignal.any([deadline, AbortSignal.timeout(3400)]),
+          method as "GET" | "HEAD",
+          resourceLimit
+        );
         if (response.body.length + transferred > pageBytes) {
           result.limited = true;
           result.skippedRequests++;
+          sandboxAbortedUrls.add(url.href);
           await route.abort().catch(() => undefined);
           return;
         }
@@ -156,20 +209,28 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
           if (/^attachment(?:;|$)/i.test(response.headers["content-disposition"] ?? "")) {
             skippedNavigation = true;
             result.skippedRequests++;
+            sandboxAbortedUrls.add(url.href);
             await route.abort().catch(() => undefined);
             return;
           }
         }
-        if (response.status >= 400 && (navigation || OBSERVED_RESOURCES.has(request.resourceType()))) {
+        if (response.status >= 400 && (navigation || OBSERVED_RESOURCES.has(resType))) {
           add({ kind: navigation ? "navigation_http" : "resource_http", address, status: response.status });
         }
         if (response.status >= 300 && response.status < 400 && response.headers.location) {
           const next = new URL(response.headers.location, url);
-          if (next.origin !== origin.origin || next.username || next.password ||
+          const sameOriginRedirectBlocked =
+            isSameOrigin &&
+            (next.origin !== origin.origin ||
+              next.username ||
+              next.password ||
               (navigation && browserNavigationPath(next.href, origin) === null) ||
-              (publicPreview && isStatefulPublicPath(next.pathname))) {
+              (publicPreview && isStatefulPublicPath(next.pathname)));
+
+          if (sameOriginRedirectBlocked) {
             result.skippedRequests++;
             skippedNavigation ||= navigation;
+            sandboxAbortedUrls.add(url.href);
             await route.abort().catch(() => undefined);
             return;
           }
@@ -180,19 +241,24 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
         if (cause instanceof Error && cause.message === "response_limit") {
           result.limited = true;
           result.skippedRequests++;
-        } else if (!navigation && OBSERVED_RESOURCES.has(request.resourceType()) && !page.isClosed()) {
+          sandboxAbortedUrls.add(url.href);
+        } else if (!navigation && isSameOrigin && OBSERVED_RESOURCES.has(resType) && !page.isClosed()) {
           add({ kind: "resource_failed", address });
+        } else {
+          sandboxAbortedUrls.add(url.href);
         }
         await route.abort().catch(() => undefined);
       }
     });
 
     try {
-      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 8000 });
+      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 8500 });
       if (response) result.status = response.status();
       if (result.status && result.status >= 200 && result.status < 300) {
-        await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
-        await page.waitForTimeout(450);
+        await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
+        await page.waitForLoadState("networkidle", { timeout: 2200 }).catch(() => undefined);
+        await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
+        await page.waitForTimeout(350);
         const rendered = new URL(page.url());
         if (!publicPreview && rendered.origin === origin.origin) {
           result.finalAddress = browserDisplayAddress(rendered.href);
@@ -204,7 +270,9 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
         }
         if (publicPreview) {
           try {
-            const snapshot = await page.evaluate((): DomViewportSnapshot => {
+            const abortedList = Array.from(sandboxAbortedUrls);
+            const snapshot = await page.evaluate((abortedUrls: string[]): DomViewportSnapshot => {
+              const abortedSet = new Set(abortedUrls);
               const isVisible = (el: Element): boolean => {
                 const style = window.getComputedStyle(el);
                 if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
@@ -216,19 +284,50 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
               const inFirstScreen = (rect: DOMRect) =>
                 rect.top >= -10 && rect.top < 785 && rect.left < 1275 && rect.right > 5;
 
-              const h1El = Array.from(document.querySelectorAll("h1")).find(
-                (el) => isVisible(el) && inFirstScreen(el.getBoundingClientRect())
-              );
+              const h1El =
+                Array.from(document.querySelectorAll("h1")).find(
+                  (el) => isVisible(el) && inFirstScreen(el.getBoundingClientRect())
+                ) ??
+                Array.from(document.querySelectorAll('[role="heading"][aria-level="1"]')).find(
+                  (el) => isVisible(el) && inFirstScreen(el.getBoundingClientRect())
+                );
               const h1Rect = h1El?.getBoundingClientRect();
 
-              const ctaCandidates = Array.from(
-                document.querySelectorAll("main button, main a[href], section button, section a[href], button, a[href]")
-              ).filter((el) => {
-                if (!isVisible(el)) return false;
+              const isStyledButtonOrCta = (el: Element): boolean => {
                 const r = el.getBoundingClientRect();
-                const inMainHeader = Boolean(el.closest("header")) && r.top < 64;
-                return !inMainHeader && r.top >= 40 && r.top < 785 && r.width >= 60 && r.height >= 28;
-              });
+                const inTopHeader = Boolean(el.closest("header")) && r.top < 64;
+                if (inTopHeader || r.top < 44 || r.top >= 785 || r.width < 64 || r.height < 28) {
+                  return false;
+                }
+                const tag = el.tagName.toLowerCase();
+                if (tag === "button" || el.getAttribute("role") === "button") return true;
+                if (tag === "input") {
+                  const tp = (el as HTMLInputElement).type;
+                  return tp === "submit" || tp === "button";
+                }
+                if (tag === "a") {
+                  const st = window.getComputedStyle(el);
+                  const bg = st.backgroundColor;
+                  const hasBg = bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
+                  const hasBorder = parseFloat(st.borderTopWidth || "0") >= 1 && st.borderTopColor !== "rgba(0, 0, 0, 0)";
+                  return hasBg || hasBorder;
+                }
+                return false;
+              };
+
+              let ctaCandidates = Array.from(
+                document.querySelectorAll('main button, main a[href], main [role="button"], section button, section a[href], button, a[href], [role="button"], input[type="submit"]')
+              ).filter((el) => isVisible(el) && isStyledButtonOrCta(el));
+
+              // Fallback for minimal typography pages (like example.com) with a single <main> action link
+              if (ctaCandidates.length === 0) {
+                ctaCandidates = Array.from(document.querySelectorAll("main a[href], body a[href]")).filter((el) => {
+                  if (!isVisible(el)) return false;
+                  const r = el.getBoundingClientRect();
+                  const inTopHeader = Boolean(el.closest("header")) && r.top < 64;
+                  return !inTopHeader && r.top >= 44 && r.top < 785 && r.width >= 40 && r.height >= 14;
+                });
+              }
               const uniqueCtas = Array.from(new Set(ctaCandidates)).slice(0, 10);
 
               const fields = Array.from(
@@ -241,6 +340,13 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
 
               const brokenImages = Array.from(document.querySelectorAll("img")).filter((img) => {
                 if (!isVisible(img)) return false;
+                const r = img.getBoundingClientRect();
+                if (!inFirstScreen(r)) return false;
+                if (img.getAttribute("loading") === "lazy") return false;
+                const rawSrc = (img.currentSrc || img.src || img.getAttribute("src") || "").trim();
+                if (!rawSrc || rawSrc.startsWith("data:") || abortedSet.has(rawSrc) || abortedSet.has(img.src)) {
+                  return false;
+                }
                 return img.complete && img.naturalWidth === 0;
               }).length;
 
@@ -291,13 +397,16 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
                 ctas: uniqueCtas.map(toItem),
                 formFields: fields.slice(0, 10).map(toItem),
               };
-            });
+            }, abortedList);
 
-            const shotBuf = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
+            const shotBuf = await page.screenshot({ type: "jpeg", quality: 78, fullPage: false });
             const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
-            result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl);
+            result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl, {
+              skippedRequests: result.skippedRequests,
+              limited: result.limited,
+            });
           } catch {
-            // Keep runtime browser audit successful even if live screenshot capture fails
+            // Keep runtime browser audit intact even if visual snapshot fails
           }
         }
       }
@@ -313,13 +422,21 @@ async function inspectPage(browser: Browser, origin: URL, path: string, transpor
   return result;
 }
 
-async function runBrowser(origin: URL, paths: string[], transport: Transport, publicPreview: boolean) {
+async function runBrowser(
+  origin: URL,
+  paths: string[],
+  transport: BrowserTransport,
+  publicPreview: boolean,
+  externalTransport?: BrowserTransport
+) {
   const { server, address } = await denyProxy();
   let browser: Browser | null = null;
   try {
     browser = await launchBrowser(address);
     const results: BrowserPageResult[] = [];
-    for (const path of paths) results.push(await inspectPage(browser, origin, path, transport, publicPreview));
+    for (const path of paths) {
+      results.push(await inspectPage(browser, origin, path, transport, publicPreview, externalTransport));
+    }
     return results;
   } finally {
     await browser?.close().catch(() => undefined);
@@ -328,12 +445,17 @@ async function runBrowser(origin: URL, paths: string[], transport: Transport, pu
   }
 }
 
-export function auditBrowserPages(origin: URL, paths: string[], transport: Transport): Promise<BrowserPageResult[]> {
+export function auditBrowserPages(origin: URL, paths: string[], transport: BrowserTransport): Promise<BrowserPageResult[]> {
   return runBrowser(origin, paths, transport, false);
 }
 
-export async function auditPublicBrowserPage(origin: URL, path: string, transport: Transport): Promise<BrowserPageResult> {
-  const [page] = await runBrowser(origin, [path], transport, true);
+export async function auditPublicBrowserPage(
+  origin: URL,
+  path: string,
+  transport: BrowserTransport,
+  externalTransport?: BrowserTransport
+): Promise<BrowserPageResult> {
+  const [page] = await runBrowser(origin, [path], transport, true, externalTransport);
   if (!page) throw new Error("browser_unavailable");
   return page;
 }

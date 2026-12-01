@@ -29,7 +29,10 @@ const CHECK_PENALTIES: Record<SecurityCheckId, number> = {
  * Compute deterministic 0..100 OWASP security score and Grade A+..F
  * from live HTTP header, cookie, and markup security checks.
  */
-export function computeSecurityGrade(checks: SecurityCheck[]): SecurityGradeSummary {
+export function computeSecurityGrade(
+  checks: SecurityCheck[],
+  cspWeaknesses: string[] = []
+): SecurityGradeSummary {
   let score = 100;
   let passed = 0;
   let review = 0;
@@ -45,6 +48,10 @@ export function computeSecurityGrade(checks: SecurityCheck[]): SecurityGradeSumm
       score -= CHECK_PENALTIES[item.id] ?? 6;
     }
   }
+
+  // Transparent minor deductions if CSP header exists but allows unsafe-eval or wildcard *
+  if (cspWeaknesses.includes("wildcard_*")) score -= 6;
+  if (cspWeaknesses.includes("unsafe-eval")) score -= 4;
 
   const clamped = Math.max(0, Math.min(100, score));
   let grade: SecurityGradeLetter = "F";

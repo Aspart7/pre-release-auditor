@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Copy,
   Download,
-  Globe,
   LoaderCircle,
   Monitor,
-  Play,
+  Radio,
   Shield,
   Terminal,
 } from "lucide-react";
@@ -22,25 +22,21 @@ import type { PublicBrowserResponse } from "@/lib/audit/browser-types";
 import type { AuditorLang } from "@/lib/audit/i18n";
 import type { PublicAuditErrorCode, PublicAuditResponse, PublicPageReport } from "@/lib/audit/public-page-types";
 import { buildSecurityFixSnippets, computeSecurityGrade } from "@/lib/audit/security-score";
-import type { StandVersion } from "@/lib/public-contract";
 
 type UnifiedTab = "ux" | "security" | "runtime";
 
 const copy = {
   ru: {
-    badge: "Живой аудит в Chromium · OWASP AppSec · UX 1280×800",
-    heading: "Проверьте любой сайт перед релизом",
+    badge: "DIAGNOSTIC STUDIO · CHROMIUM + OWASP + DOM",
+    heading: "Проверьте сайт перед релизом",
     intro:
-      "Вставьте URL — сервис откроет страницу в headless Chromium, соберёт ошибки JS/ссылок, выставит оценку безопасности (Grade A+..F) с готовым конфигом и расставит UX-пины на реальном снимке 1280×800.",
-    label: "Адрес публичной страницы",
-    submit: "Запустить проверку",
-    preparing: "Загружаем…",
-    checking: "Сканируем…",
-    hint: "Быстрые сценарии:",
-    presetPortfolio: "Проверить temirlan-about.vercel.app",
-    presetExample: "example.com",
-    presetKaspian: "Кейс Kaspian Flow (0 → 1)",
-    result: "Единый отчёт проверки",
+      "Один запрос запускает реальный рендер в headless Chromium (1280×800), проверяет JS/ссылки/CSS и выставляет честный OWASP-рейтинг безопасности (A+..F) по фактическим заголовкам ответа.",
+    label: "Публичный URL сайта",
+    submit: "Сканировать",
+    preparing: "Инициализация…",
+    checking: "Идёт аудит…",
+    presetsLabel: "Живые цели:",
+    result: "Телеметрия и отчёт проверки",
     requested: "Введённый адрес",
     final: "Конечный адрес",
     response: "Ответ сервера",
@@ -48,105 +44,120 @@ const copy = {
     responseIssue: "Проверьте статус ответа",
     connection: "Соединение",
     insecure: "HTTP без шифрования",
-    redirects: "Перенаправления",
-    noRedirects: "Без перенаправлений",
+    redirects: "Цепочка перенаправлений",
+    noRedirects: "Без перенаправлений (прямой 200)",
     type: "Тип ответа",
     unknown: "Не указан",
-    timing: "Время проверки",
+    timing: "Время HTTP",
     milliseconds: "мс",
     tabUx: "Первый экран 1280×800",
-    tabSec: "Безопасность (OWASP)",
+    tabSec: "Безопасность OWASP",
     tabRun: "Браузер и ссылки",
     kpiRuntime: "Браузер и ссылки",
-    kpiSecurity: "Безопасность OWASP",
+    kpiSecurity: "OWASP Security",
     kpiUx: "Первый экран 1280×800",
-    kpiWaiting: "Снимок Chromium…",
+    kpiWaiting: "Рендер в Chromium…",
     copyMd: "Скопировать Markdown",
     copiedMd: "Скопировано",
     downloadJson: "Скачать JSON",
-    snippetTitle: "Готовый фикс недостающих заголовков",
+    snippetTitle: "Готовый конфиг недостающих заголовков",
     snippetCopy: "Копировать код",
-    ownerToggle: "Глубокая проверка нескольких страниц (для владельца домена)",
-    uxUnavailable: "Живой снимок недоступен для ответа с параметрами или статусом не 2xx, либо браузер занят.",
+    ownerToggle: "Полный многостраничный прогон сайта (для владельца домена)",
+    uxUnavailable: "Снимок 1280×800 строится для чистых HTTP 2xx страниц без query-параметров.",
+    stages: [
+      { id: "dns", label: "01 DNS & TLS" },
+      { id: "http", label: "02 HTTP & OWASP" },
+      { id: "browser", label: "03 Chromium 1280×800" },
+      { id: "ux", label: "04 DOM & UX Пины" },
+    ],
     errors: {
       invalid_url: "Введите корректный адрес, например example.com.",
-      restricted_url: "Доступны публичные адреса HTTP и HTTPS на стандартных портах.",
-      dns_error: "Не удалось найти адрес сайта. Проверьте домен и попробуйте снова.",
-      timeout: "Сайт не ответил за отведённое время. Попробуйте повторить проверку.",
+      restricted_url: "Доступны только публичные адреса HTTP и HTTPS на стандартных портах.",
+      dns_error: "Не удалось разрешить домен. Проверьте адрес и повторите попытку.",
+      timeout: "Сайт не ответил за отведённое время. Попробуйте снова.",
       connection_error:
-        "Не удалось получить ответ. Сайт мог отклонить запрос или его сертификат недоступен для проверки.",
-      redirect_error: "Страница зацикливает запрос или отдаёт слишком много перенаправлений.",
-      busy: "Слишком много проверок. Повторите через минуту.",
+        "Не удалось получить ответ от сервера (отказ соединения или проблема с TLS).",
+      redirect_error: "Обнаружена петля или слишком много редиректов.",
+      busy: "Воркер перегружен запросами. Повторите через 15–30 секунд.",
     },
   },
   en: {
-    badge: "Live Chromium · OWASP AppSec · First-Screen UX 1280×800",
-    heading: "Audit any live site before release",
+    badge: "DIAGNOSTIC STUDIO · CHROMIUM + OWASP + DOM",
+    heading: "Pre-release live site audit",
     intro:
-      "Paste any public URL to open it in headless Chromium, catch JS/asset errors, compute an OWASP security grade (A+..F) with copy-ready fixes, and place UX pins on a real 1280×800 screenshot.",
-    label: "Public page URL",
+      "One scan renders your target in headless Chromium (1280×800), collects JS/asset errors, inspects raw HTTP headers for an OWASP A+..F grade, and maps real DOM anchors.",
+    label: "Public website URL",
     submit: "Run Audit",
-    preparing: "Loading…",
+    preparing: "Initializing…",
     checking: "Scanning…",
-    hint: "Quick presets:",
-    presetPortfolio: "Audit temirlan-about.vercel.app",
-    presetExample: "example.com",
-    presetKaspian: "Kaspian Flow Case (0 → 1)",
-    result: "Unified Pre-Release Report",
-    requested: "Entered address",
-    final: "Final address",
+    presetsLabel: "Live targets:",
+    result: "Diagnostic Report",
+    requested: "Entered URL",
+    final: "Final URL",
     response: "Server response",
     responseOk: "Healthy response",
     responseIssue: "Review status",
     connection: "Transport",
     insecure: "Unencrypted HTTP",
-    redirects: "Redirects",
+    redirects: "Redirect chain",
     noRedirects: "Direct (0 redirects)",
     type: "Content-Type",
     unknown: "Not specified",
     timing: "HTTP latency",
     milliseconds: "ms",
     tabUx: "First Screen 1280×800",
-    tabSec: "Security (OWASP)",
+    tabSec: "OWASP Security",
     tabRun: "Browser & Links",
     kpiRuntime: "Runtime & Links",
-    kpiSecurity: "Security Posture",
+    kpiSecurity: "OWASP Security",
     kpiUx: "First Screen 1280×800",
-    kpiWaiting: "Capturing Chromium…",
+    kpiWaiting: "Rendering Chromium…",
     copyMd: "Copy Markdown",
     copiedMd: "Copied",
     downloadJson: "Download JSON",
-    snippetTitle: "Copy-ready header hardening snippet",
+    snippetTitle: "Copy-ready hardening snippet",
     snippetCopy: "Copy snippet",
-    ownerToggle: "Multi-page owner verification audit (domain verification)",
-    uxUnavailable: "Live 1280×800 capture runs only for clean HTTP 2xx pages without query strings.",
+    ownerToggle: "Multi-page verified site crawl (for domain owners)",
+    uxUnavailable: "Live 1280×800 capture runs on clean HTTP 2xx pages without URL parameters.",
+    stages: [
+      { id: "dns", label: "01 DNS & TLS" },
+      { id: "http", label: "02 HTTP & OWASP" },
+      { id: "browser", label: "03 Chromium 1280×800" },
+      { id: "ux", label: "04 DOM & UX Pins" },
+    ],
     errors: {
       invalid_url: "Enter a valid address, such as example.com.",
       restricted_url: "Only public HTTP and HTTPS URLs on standard ports are permitted.",
-      dns_error: "The domain could not be resolved. Check the address and try again.",
-      timeout: "The site took too long to respond. Try checking again.",
+      dns_error: "Domain resolution failed. Check the hostname and retry.",
+      timeout: "The target timed out. Try scanning again.",
       connection_error:
-        "The request did not receive a response. The site may block requests or have a certificate issue.",
-      redirect_error: "The page loops or returns too many redirects.",
-      busy: "Too many checks. Try again in a minute.",
+        "Could not receive a valid server response (connection refused or TLS error).",
+      redirect_error: "Redirect loop or too many redirects detected.",
+      busy: "Scanner worker is busy. Try again in 15–30 seconds.",
     },
   },
 } satisfies Record<
   AuditorLang,
   {
     [key: string]: unknown;
+    stages: { id: string; label: string }[];
     errors: Record<PublicAuditErrorCode, string>;
   }
 >;
 
+const PRESET_URLS = [
+  { label: "temirlan-about.vercel.app", url: "https://temirlan-about.vercel.app", highlight: true },
+  { label: "nextjs.org", url: "https://nextjs.org", highlight: false },
+  { label: "github.com", url: "https://github.com", highlight: false },
+  { label: "example.com", url: "https://example.com", highlight: false },
+] as const;
+
 export function PublicUrlAudit({
   lang,
   initialUrl = "",
-  onOpenDemo,
 }: {
   lang: AuditorLang;
   initialUrl?: string;
-  onOpenDemo?: (version?: StandVersion) => void;
 }) {
   const t = copy[lang];
   const en = lang === "en";
@@ -259,7 +270,6 @@ export function PublicUrlAudit({
     [runBrowserPreview, t.errors]
   );
 
-  // Auto-run once if launched with ?url=... deep-link
   useEffect(() => {
     if (ready && initialUrl.trim() && !autoRanRef.current) {
       autoRanRef.current = true;
@@ -277,13 +287,33 @@ export function PublicUrlAudit({
     void executeAudit(targetUrl);
   }
 
-  const secSummary = report ? computeSecurityGrade(report.securityChecks) : null;
+  const secSummary = report
+    ? computeSecurityGrade(report.securityChecks, report.extendedSecurity?.cspWeaknesses)
+    : null;
   const snippets = report ? buildSecurityFixSnippets(report.securityChecks) : null;
   const liveBrowserPage = browserResp?.ok ? browserResp.page : null;
   const firstScreen = liveBrowserPage?.firstScreen ?? null;
 
   const runtimeIssuesTotal =
     (report?.findings.length ?? 0) + (liveBrowserPage?.issues.length ?? 0);
+
+  // Live 4-stage pipeline status indicator
+  const stageDoneCount = !pending && !report
+    ? 0
+    : pending
+      ? 1
+      : browserLoading
+        ? 2
+        : 4;
+
+  const pinWord = (count: number) => {
+    if (en) return count === 1 ? "pin" : "pins";
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    if (mod10 === 1 && mod100 !== 11) return "пин";
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return "пина";
+    return "пинов";
+  };
 
   const handleCopyMarkdown = async () => {
     if (!report || !secSummary) return;
@@ -330,26 +360,48 @@ export function PublicUrlAudit({
     window.setTimeout(() => setCopiedCode(false), 1800);
   };
 
+  // Animated circular OWASP gauge geometry
+  const gaugeRadius = 21;
+  const gaugeCirc = 2 * Math.PI * gaugeRadius;
+  const gaugeOffset = secSummary ? gaugeCirc - (secSummary.score / 100) * gaugeCirc : gaugeCirc;
+
   return (
-    <section className="rounded-3xl border border-[#F4F0E8]/14 bg-[#151D30] p-5 shadow-2xl sm:p-9">
-      <div className="max-w-4xl space-y-4">
-        <span className="inline-flex items-center gap-2 rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#FFB45B]">
-          <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{t.badge}</span>
-        </span>
+    <section className="relative overflow-hidden rounded-3xl border border-[#F4F0E8]/16 bg-[#101829] p-5 shadow-2xl sm:p-9">
+      {/* Subtle Architectural Radial Glows & Studio Scanline */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full"
+        style={{ background: "radial-gradient(circle, rgba(255,180,91,0.12), transparent 70%)" }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 left-12 h-72 w-72 rounded-full"
+        style={{ background: "radial-gradient(circle, rgba(56,189,248,0.10), transparent 70%)" }}
+      />
+      <div aria-hidden="true" className="studio-scan-line pointer-events-none absolute inset-x-0 top-0 h-[2px]" />
 
-        <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F0E8] sm:text-5xl">
-          {t.heading}
-        </h1>
-        <p className="max-w-3xl text-base leading-relaxed text-[#E3DFD6] sm:text-lg">
-          {t.intro}
-        </p>
+      <div className="relative z-10 max-w-4xl space-y-5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#FFB45B]/45 bg-[#FFB45B]/10 px-3 py-1 font-mono text-[10.5px] font-semibold tracking-wider text-[#FFB45B]">
+            <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" aria-hidden="true" />
+            <span>{t.badge}</span>
+          </span>
+        </div>
 
-        <form onSubmit={handleSubmit} aria-busy={!ready || pending} className="space-y-3 pt-1">
-          <label htmlFor="public-page-url" className="block text-sm font-semibold text-[#F4F0E8]">
+        <div className="space-y-2.5">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F0E8] sm:text-5xl">
+            {t.heading}
+          </h1>
+          <p className="max-w-3xl text-sm leading-relaxed text-[#D8D3C9] sm:text-base">
+            {t.intro}
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} aria-busy={!ready || pending} className="space-y-3">
+          <label htmlFor="public-page-url" className="block font-mono text-xs uppercase tracking-wider text-[#B5B1A7]">
             {t.label}
           </label>
-          <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-[#F4F0E8]/18 bg-[#090E1A]/90 p-2 shadow-inner sm:flex-row">
             <input
               id="public-page-url"
               name="url"
@@ -363,12 +415,12 @@ export function PublicUrlAudit({
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://example.com"
-              className="min-h-12 min-w-0 flex-1 rounded-xl border border-[#F4F0E8]/25 bg-[#0D1321] px-4 text-base text-[#F4F0E8] outline-none placeholder:text-[#B5B1A7]/75 focus:border-[#FFB45B]"
+              className="min-h-11 min-w-0 flex-1 rounded-xl bg-transparent px-3.5 text-base text-[#F4F0E8] outline-none placeholder:text-[#8E8B82] focus:ring-1 focus:ring-[#FFB45B]/50"
             />
             <button
               type="submit"
               disabled={!ready || pending}
-              className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#FFB45B] px-6 text-sm font-bold text-[#101625] shadow-lg transition hover:bg-[#ffc37a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B] disabled:cursor-wait disabled:opacity-70"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#FFB45B] px-6 text-sm font-bold text-[#101625] shadow-lg transition hover:bg-[#ffc37a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B] disabled:cursor-wait disabled:opacity-70"
             >
               {!ready || pending ? (
                 <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -380,31 +432,50 @@ export function PublicUrlAudit({
           </div>
 
           <div id="public-page-hint" className="flex flex-wrap items-center gap-2 text-xs text-[#B5B1A7]">
-            <span>{t.hint}</span>
-            <button
-              type="button"
-              onClick={() => handlePreset("https://temirlan-about.vercel.app")}
-              className="rounded-lg border border-[#FFB45B]/45 bg-[#0D1321] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#FFB45B] transition hover:border-[#FFB45B] hover:bg-[#192338]"
-            >
-              {t.presetPortfolio}
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePreset("https://example.com")}
-              className="rounded-lg border border-[#F4F0E8]/20 bg-[#0D1321] px-2.5 py-1 font-mono text-[11px] text-[#D8D3C9] transition hover:border-[#F4F0E8]/45"
-            >
-              {t.presetExample}
-            </button>
-            {onOpenDemo && (
+            <span className="font-mono text-[11px]">{t.presetsLabel}</span>
+            {PRESET_URLS.map((preset) => (
               <button
+                key={preset.url}
                 type="button"
-                onClick={() => onOpenDemo("original")}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300 transition hover:border-emerald-400"
+                onClick={() => handlePreset(preset.url)}
+                className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
+                  preset.highlight
+                    ? "border-[#FFB45B]/45 bg-[#FFB45B]/10 font-semibold text-[#FFB45B] hover:border-[#FFB45B]"
+                    : "border-[#F4F0E8]/16 bg-[#0D1321] text-[#D8D3C9] hover:border-[#F4F0E8]/40"
+                }`}
               >
-                <Play className="h-3 w-3 fill-current" />
-                <span>{t.presetKaspian}</span>
+                {preset.label}
               </button>
-            )}
+            ))}
+          </div>
+
+          {/* 4-Stage Real-Time Pipeline Stepper */}
+          <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+            {t.stages.map((st, idx) => {
+              const isDone = stageDoneCount > idx;
+              const isRunning = (pending && idx === 1) || (!pending && browserLoading && idx === 2);
+              return (
+                <div
+                  key={st.id}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 font-mono text-[11px] transition-colors ${
+                    isDone
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                      : isRunning
+                        ? "border-[#FFB45B]/50 bg-[#FFB45B]/10 text-[#FFB45B]"
+                        : "border-[#F4F0E8]/10 bg-[#0D1321]/60 text-[#8E8B82]"
+                  }`}
+                >
+                  {isDone ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  ) : isRunning ? (
+                    <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-[#FFB45B]" />
+                  ) : (
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#F4F0E8]/25" />
+                  )}
+                  <span className="truncate">{st.label}</span>
+                </div>
+              );
+            })}
           </div>
 
           {error && (
@@ -415,9 +486,9 @@ export function PublicUrlAudit({
         </form>
       </div>
 
-      {/* UNIFIED 3-KPI EXECUTIVE REPORT */}
+      {/* UNIFIED 3-KPI TELEMETRY REPORT */}
       {report && secSummary && (
-        <div className="mt-8 space-y-6 border-t border-[#F4F0E8]/14 pt-7" data-testid="public-url-report">
+        <div className="relative z-10 mt-8 space-y-6 border-t border-[#F4F0E8]/14 pt-7" data-testid="public-url-report">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div className="min-w-0">
               <h2 ref={reportHeading} tabIndex={-1} className="font-display text-2xl font-bold text-[#F4F0E8]">
@@ -454,7 +525,7 @@ export function PublicUrlAudit({
             </div>
           </div>
 
-          {/* 3-KPI Top Summary Grid */}
+          {/* 3-KPI Executive Grid */}
           <div className="grid gap-3.5 sm:grid-cols-3">
             {/* KPI 1: Browser Runtime & Links */}
             <button
@@ -484,12 +555,12 @@ export function PublicUrlAudit({
                 {browserLoading
                   ? t.kpiWaiting
                   : en
-                    ? `Issues confirmed: ${runtimeIssuesTotal}`
+                    ? `Confirmed issues: ${runtimeIssuesTotal}`
                     : `Подтверждено проблем: ${runtimeIssuesTotal}`}
               </p>
             </button>
 
-            {/* KPI 2: Security OWASP Grade */}
+            {/* KPI 2: OWASP Security Circular Gauge */}
             <button
               type="button"
               onClick={() => setActiveTab("security")}
@@ -504,25 +575,49 @@ export function PublicUrlAudit({
                 <span>{t.kpiSecurity}</span>
                 <Shield className="h-4 w-4 text-emerald-400" />
               </div>
-              <div className="mt-2 flex items-baseline gap-2.5">
-                <span
-                  className={`font-display text-2xl font-extrabold ${
-                    secSummary.grade === "A+" || secSummary.grade === "A"
-                      ? "text-emerald-300"
-                      : secSummary.grade === "B"
-                        ? "text-[#FFB45B]"
-                        : "text-rose-300"
-                  }`}
-                >
-                  Grade {secSummary.grade}
-                </span>
-                <span className="font-mono text-xs text-[#B5B1A7]">{secSummary.score} / 100</span>
+              <div className="mt-1.5 flex items-center gap-3">
+                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+                  <svg className="h-12 w-12 -rotate-90" viewBox="0 0 50 50" aria-hidden="true">
+                    <circle cx="25" cy="25" r={gaugeRadius} fill="none" stroke="rgba(244,240,232,0.12)" strokeWidth="4" />
+                    <circle
+                      cx="25"
+                      cy="25"
+                      r={gaugeRadius}
+                      fill="none"
+                      stroke={secSummary.grade === "A+" || secSummary.grade === "A" ? "#34D399" : secSummary.grade === "B" ? "#FFB45B" : "#FB7185"}
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeDasharray={gaugeCirc}
+                      strokeDashoffset={gaugeOffset}
+                      style={{ transition: "stroke-dashoffset 600ms cubic-bezier(0.16, 1, 0.3, 1)" }}
+                    />
+                  </svg>
+                  <span className="absolute font-mono text-[11px] font-extrabold text-[#F4F0E8]">
+                    {secSummary.score}
+                  </span>
+                </div>
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span
+                      className={`font-display text-2xl font-extrabold ${
+                        secSummary.grade === "A+" || secSummary.grade === "A"
+                          ? "text-emerald-300"
+                          : secSummary.grade === "B"
+                            ? "text-[#FFB45B]"
+                            : "text-rose-300"
+                      }`}
+                    >
+                      Grade {secSummary.grade}
+                    </span>
+                    <span className="font-mono text-[11px] text-[#8E8B82]">{secSummary.score} / 100</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#D8D3C9]">
+                    {en
+                      ? `${secSummary.passed} passed · ${secSummary.review} to review`
+                      : `Норма: ${secSummary.passed} · проверить: ${secSummary.review}`}
+                  </p>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-[#D8D3C9]">
-                {en
-                  ? `${secSummary.passed} passed · ${secSummary.review} to review`
-                  : `Норма: ${secSummary.passed} · проверить: ${secSummary.review}`}
-              </p>
             </button>
 
             {/* KPI 3: First-Screen UX 1280x800 */}
@@ -556,18 +651,7 @@ export function PublicUrlAudit({
                       {firstScreen.score} / 100
                     </span>
                     <span className="font-mono text-xs text-[#B5B1A7]">
-                      {firstScreen.pins.length}{" "}
-                      {en
-                        ? firstScreen.pins.length === 1
-                          ? "pin"
-                          : "pins"
-                        : firstScreen.pins.length % 10 === 1 && firstScreen.pins.length % 100 !== 11
-                          ? "пин"
-                          : firstScreen.pins.length % 10 >= 2 &&
-                              firstScreen.pins.length % 10 <= 4 &&
-                              (firstScreen.pins.length % 100 < 10 || firstScreen.pins.length % 100 >= 20)
-                            ? "пина"
-                            : "пинов"}
+                      {firstScreen.pins.length} {pinWord(firstScreen.pins.length)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-[#D8D3C9]">
@@ -585,7 +669,7 @@ export function PublicUrlAudit({
             </button>
           </div>
 
-          {/* 3 Clean Report Tabs */}
+          {/* 3 Report Tabs */}
           <div
             role="tablist"
             aria-label={t.result}
@@ -615,7 +699,7 @@ export function PublicUrlAudit({
             ))}
           </div>
 
-          {/* TAB 1: First-Screen UX 1280x800 Chromium Capture + Interactive Pins */}
+          {/* TAB 1: First-Screen UX 1280x800 */}
           <div hidden={activeTab !== "ux"} className="space-y-4">
             {browserLoading ? (
               <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#F4F0E8]/14 bg-[#0D1321] p-8 text-center">
@@ -623,8 +707,8 @@ export function PublicUrlAudit({
                 <p className="font-mono text-sm font-semibold text-[#F4F0E8]">{t.kpiWaiting}</p>
                 <p className="max-w-md text-xs text-[#B5B1A7]">
                   {en
-                    ? "Rendering 1280×800 page in headless Chromium, mapping CTA/H1 DOM coordinates and collecting runtime telemetry…"
-                    : "Открываем страницу в headless Chromium (1280×800), снимаем координаты H1/CTA/форм и собираем ошибки браузера…"}
+                    ? "Rendering 1280×800 page in headless Chromium, loading CSS/images safely, and mapping DOM coordinates…"
+                    : "Рендерим 1280×800 в headless Chromium с подгрузкой стилей и изображений и снимаем DOM-координаты…"}
                 </p>
               </div>
             ) : firstScreen ? (
@@ -636,7 +720,7 @@ export function PublicUrlAudit({
             )}
           </div>
 
-          {/* TAB 2: OWASP Security Checks + Auto-Generated Fix Snippet */}
+          {/* TAB 2: OWASP Security + Raw HTTP Headers + Copyable Snippet */}
           <div hidden={activeTab !== "security"} className="space-y-4">
             {snippets && (
               <div className="rounded-2xl border border-emerald-500/30 bg-[#0D1321] p-4">
@@ -738,8 +822,8 @@ export function PublicUrlAudit({
         </div>
       )}
 
-      {/* Owner Multi-Page Verification Audit cleanly tucked into collapsible section */}
-      <details className="mt-6 rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321]/70 px-4 py-3">
+      {/* Owner Multi-Page Verification Audit */}
+      <details className="relative z-10 mt-6 rounded-2xl border border-[#F4F0E8]/12 bg-[#0D1321]/70 px-4 py-3">
         <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-[#B5B1A7] hover:text-[#F4F0E8]">
           <span>{t.ownerToggle}</span>
           <ChevronDown className="h-4 w-4" />
