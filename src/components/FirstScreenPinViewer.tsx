@@ -98,13 +98,39 @@ export function FirstScreenPinViewer({
             CTAs: {firstScreen.metrics.ctaCountAboveFold} · {en ? "Inputs:" : "Поля:"}{" "}
             {firstScreen.metrics.formFieldsAboveFold}
           </span>
-          {(!firstScreen.captureComplete || firstScreen.skippedRequests > 0) && (
-            <span className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[10.5px] text-amber-200">
-              {en
-                ? `Partial assets (${firstScreen.skippedRequests} skipped by sandbox)`
-                : `Частичная загрузка (пропущено ${firstScreen.skippedRequests})`}
+          {!firstScreen.captureComplete ? (
+            <span
+              title={
+                en
+                  ? "Reached the 48-request / 12 MB / 12s sandbox safety cap during capture."
+                  : "Во время захвата достигнут защитный лимит песочницы (48 запросов / 12 МБ / 12 с)."
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[10.5px] text-amber-200"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>
+                {en
+                  ? `Sandbox limit reached (${firstScreen.skippedRequests} skipped)`
+                  : `Достигнут лимит песочницы (пропущено ${firstScreen.skippedRequests})`}
+              </span>
             </span>
-          )}
+          ) : firstScreen.skippedRequests > 0 ? (
+            <span
+              title={
+                en
+                  ? "Third-party scripts, trackers, WebSockets, and background APIs are intentionally blocked for SSRF & isolation."
+                  : "Сторонние скрипты, трекеры, WebSocket и фоновые API намеренно блокируются для защиты от SSRF."
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 font-mono text-[10.5px] text-sky-200"
+            >
+              <ShieldCheck className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
+              <span>
+                {en
+                  ? `Sandbox: ${firstScreen.skippedRequests} third-party/API blocked`
+                  : `Песочница: отсечено ${firstScreen.skippedRequests} сторонних/API`}
+              </span>
+            </span>
+          ) : null}
         </div>
 
         <button

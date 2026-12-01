@@ -10,8 +10,10 @@ const copy = {
     heading: "Загрузка страницы в Chromium",
     loading: "Открываем страницу в реальном Chromium и собираем ошибки…",
     noIssues: "При загрузке страницы в Chromium ошибок JS и сетевых отказов не зафиксировано.",
-    incomplete: "Часть сторонних или тяжёлых запросов пропущена лимитом песочницы.",
-    skipped: "Пропущено запросов",
+    limitedNotice: "Достигнут лимит загрузки песочницы",
+    filteredNotice: "Песочница изолировала сторонние скрипты, трекеры и фоновые API",
+    skipped: "пропущено запросов",
+    blockedCount: "отсечено",
     unavailable: "Браузерную проверку не удалось завершить.",
     busy: "Браузер сейчас занят другим запросом. Повторите проверку через 15–30 секунд.",
     scope: "Проверяет публичную страницу в изолированном Chromium без авторизации и отправки форм.",
@@ -21,8 +23,10 @@ const copy = {
     heading: "Chromium page runtime",
     loading: "Opening page in headless Chromium and collecting runtime errors…",
     noIssues: "No JavaScript errors or broken network assets were recorded during page load.",
-    incomplete: "Some third-party or heavy requests were skipped by sandbox guardrails.",
-    skipped: "Requests skipped",
+    limitedNotice: "Sandbox load limit reached",
+    filteredNotice: "Sandbox isolated third-party scripts, trackers, and background APIs",
+    skipped: "requests skipped",
+    blockedCount: "blocked",
     unavailable: "The browser check did not complete.",
     busy: "Chromium worker is busy with another scan. Try again in 15–30 seconds.",
     scope: "Inspects one public page in sandboxed Chromium without auth or form submissions.",
@@ -76,9 +80,15 @@ export function PublicBrowserPreview({
       ) : (
         <>
           <p className="break-all font-mono text-xs text-[#D8D3C9]">{response.page.finalAddress}</p>
-          {(response.page.limited || response.page.skippedRequests > 0) && (
-            <p className="text-xs text-[#FFB45B]">{t.incomplete} ({t.skipped}: {response.page.skippedRequests})</p>
-          )}
+          {response.page.limited ? (
+            <p className="text-xs text-[#FFB45B]">
+              {t.limitedNotice} ({t.skipped}: {response.page.skippedRequests})
+            </p>
+          ) : response.page.skippedRequests > 0 ? (
+            <p className="text-xs text-sky-300">
+              {t.filteredNotice} ({t.blockedCount}: {response.page.skippedRequests})
+            </p>
+          ) : null}
           {response.page.issues.length ? (
             <BrowserIssueList issues={response.page.issues} lang={lang} />
           ) : (
