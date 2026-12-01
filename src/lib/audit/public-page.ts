@@ -2,6 +2,7 @@ import { lookup } from "node:dns/promises";
 import { request as requestHttp, type IncomingHttpHeaders } from "node:http";
 import { request as requestHttps } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { inspectExtendedSecurity, inspectPageLinks, inspectProtection, readHeader } from "./public-diagnostics";
 import { analyzePageMarkup, displayPageAddress } from "./public-markup";
 import type { PublicAuditErrorCode, PublicPageReport } from "./public-page-types";
@@ -133,6 +134,28 @@ export function pinnedRequestOptions(url: URL, endpoint: PublicAddress, signal: 
   };
 }
 
+const SUPPORTED_HTML_ENCODINGS = new Set(["", "identity", "gzip", "x-gzip", "deflate", "br"]);
+
+function decompressMarkupBuffer(raw: Buffer, encoding: string): { buf: Buffer; complete: boolean } | null {
+  if (!encoding || encoding === "identity") return { buf: raw, complete: true };
+  try {
+    if (encoding === "gzip" || encoding === "x-gzip") {
+      return { buf: gunzipSync(raw, { maxOutputLength: MAX_MARKUP_BYTES }), complete: true };
+    }
+    if (encoding === "deflate") {
+      return { buf: inflateSync(raw, { maxOutputLength: MAX_MARKUP_BYTES }), complete: true };
+    }
+    if (encoding === "br") {
+      return { buf: brotliDecompressSync(raw, { maxOutputLength: MAX_MARKUP_BYTES }), complete: true };
+    }
+  } catch (err) {
+    if (err instanceof RangeError || (err instanceof Error && "code" in err && err.code === "ERR_BUFFER_TOO_LARGE")) {
+      return null;
+    }
+  }
+  return null;
+}
+
 function requestSnapshot(url: URL, endpoint: PublicAddress, signal: AbortSignal, method: "GET" | "HEAD"): Promise<Snapshot> {
   const request = url.protocol === "https:" ? requestHttps : requestHttp;
   return new Promise((resolve, reject) => {
@@ -153,8 +176,8 @@ function requestSnapshot(url: URL, endpoint: PublicAddress, signal: AbortSignal,
         return;
       }
       const contentType = readHeader(headers, "content-type");
-      const encoding = readHeader(headers, "content-encoding");
-      if (method === "HEAD" || status < 200 || status >= 300 || !HTML.test(contentType) || (encoding && encoding !== "identity")) {
+      const encoding = readHeader(headers, "content-encoding").split(",")[0]?.trim().toLowerCase() ?? "";
+      if (method === "HEAD" || status < 200 || status >= 300 || !HTML.test(contentType) || !SUPPORTED_HTML_ENCODINGS.has(encoding)) {
         resolve({ status, headers });
         response.destroy();
         return;
@@ -162,10 +185,20 @@ function requestSnapshot(url: URL, endpoint: PublicAddress, signal: AbortSignal,
       const buffers: Buffer[] = [];
       let bytes = 0;
       const finish = (complete: boolean) => {
+        const joined = Buffer.concat(buffers);
+        const decompressed = decompressMarkupBuffer(joined, encoding);
+        if (!decompressed) {
+          resolve({ status, headers });
+          return;
+        }
         const charset = contentType.match(/;\s*charset\s*=\s*["']?([\w.-]+)/i)?.[1];
         let decoder: TextDecoder;
         try { decoder = new TextDecoder(charset); } catch { decoder = new TextDecoder(); }
-        resolve({ status, headers, markup: { text: decoder.decode(Buffer.concat(buffers)), complete } });
+        resolve({
+          status,
+          headers,
+          markup: { text: decoder.decode(decompressed.buf), complete: complete && decompressed.complete },
+        });
       };
       response.on("data", (data: Buffer) => {
         const remaining = MAX_MARKUP_BYTES - bytes;

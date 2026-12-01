@@ -1,4 +1,6 @@
+import { gzipSync, deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { decodeHttpEncoding } from "../src/lib/audit/browser-http";
 import { auditPublicPage, isPublicAddress, parsePublicTarget } from "../src/lib/audit/public-page";
 
 const publicDns = [{ address: "93.184.216.34", family: 4 }];
@@ -127,5 +129,11 @@ describe("public page audit", () => {
     expect(report.coverage).toMatchObject({ markup: "partial", linksFound: 20, linksProbed: 6 });
     expect(report.securityChecks).toContainEqual({ id: "mixed_content", status: "not_checked" });
     expect(report.findings).toEqual([]);
+  });
+
+  it("decompresses gzip and deflate payloads cleanly up to the byte limit", () => {
+    const sample = Buffer.from("<html><body><h1>Hello</h1></body></html>", "utf8");
+    expect(decodeHttpEncoding(gzipSync(sample), "gzip", 4096).toString("utf8")).toBe(sample.toString("utf8"));
+    expect(decodeHttpEncoding(deflateSync(sample), "deflate", 4096).toString("utf8")).toBe(sample.toString("utf8"));
   });
 });

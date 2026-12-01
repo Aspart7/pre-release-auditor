@@ -19,9 +19,13 @@ function reserve(request: Request, hostname: string) {
     refreshAt = Date.now() + 60_000;
   }
   const visitor = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim().slice(0, 80) || "local";
-  const keys = ["visitor:" + visitor, "site:" + hostname];
-  if (recent.size >= 256 || keys.some((key) => (recent.get(key) ?? 0) >= 3)) return false;
-  for (const key of keys) recent.set(key, (recent.get(key) ?? 0) + 1);
+  const visitorKey = "visitor:" + visitor;
+  const siteKey = "site:" + hostname;
+  if (recent.size >= 256 || (recent.get(visitorKey) ?? 0) >= 8 || (recent.get(siteKey) ?? 0) >= 4) {
+    return false;
+  }
+  recent.set(visitorKey, (recent.get(visitorKey) ?? 0) + 1);
+  recent.set(siteKey, (recent.get(siteKey) ?? 0) + 1);
   running = true;
   return true;
 }
@@ -63,6 +67,37 @@ function createSafeExternalAssetTransport(): BrowserTransport {
   };
 }
 
+/**
+ * Follow up to 4 canonical public redirects (e.g. apex -> www) with SSRF validation
+ * so Chromium inspects the final resolved host directly instead of stopping at HTTP 301.
+ */
+async function resolveCanonicalTarget(
+  initialUrl: URL,
+  deadline: AbortSignal
+): Promise<{ finalUrl: URL; address: PublicAddress }> {
+  let current = initialUrl;
+  let address = await resolvePublicAddress(current, deadline);
+  const visited = new Set([current.href]);
+
+  for (let hop = 0; hop < 4; hop++) {
+    let res = await readBrowserResponse(current, address, deadline, "HEAD", 64 * 1024).catch(() => null);
+    if (!res || res.status === 405 || res.status === 501) {
+      res = await readBrowserResponse(current, address, deadline, "GET", 128 * 1024).catch(() => null);
+    }
+    if (!res || res.status < 300 || res.status >= 400 || !res.headers.location) {
+      return { finalUrl: current, address };
+    }
+    const next = parsePublicTarget(res.headers.location, current);
+    if (visited.has(next.href)) {
+      return { finalUrl: current, address };
+    }
+    visited.add(next.href);
+    current = next;
+    address = await resolvePublicAddress(current, deadline);
+  }
+  return { finalUrl: current, address };
+}
+
 export async function POST(request: Request) {
   const site = request.headers.get("sec-fetch-site");
   if ((site && site !== "same-origin" && site !== "none") ||
@@ -81,12 +116,14 @@ export async function POST(request: Request) {
   } catch (error) {
     return respond({ ok: false, error: error instanceof PublicAuditError && error.code === "restricted_url" ? "restricted_url" : "invalid_url" }, 400);
   }
-  const origin = new URL(url.origin);
-  const path = browserNavigationPath(url.href, origin);
-  if (!path) return respond({ ok: false, error: "restricted_url" }, 400);
+  const initialPath = browserNavigationPath(url.href, new URL(url.origin));
+  if (!initialPath) return respond({ ok: false, error: "restricted_url" }, 400);
   if (!reserve(request, url.hostname)) return respond({ ok: false, error: "busy" }, 429);
   try {
-    const address = await resolvePublicAddress(origin, AbortSignal.timeout(3000));
+    const { finalUrl, address } = await resolveCanonicalTarget(url, AbortSignal.timeout(4500));
+    const origin = new URL(finalUrl.origin);
+    const path = browserNavigationPath(finalUrl.href, origin);
+    if (!path) return respond({ ok: false, error: "restricted_url" }, 400);
     const externalTransport = createSafeExternalAssetTransport();
     const page = await auditPublicBrowserPage(
       origin,

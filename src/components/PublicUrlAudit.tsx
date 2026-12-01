@@ -11,6 +11,7 @@ import {
   LoaderCircle,
   Monitor,
   Radio,
+  RotateCcw,
   Shield,
   Terminal,
 } from "lucide-react";
@@ -293,6 +294,24 @@ export function PublicUrlAudit({
   const snippets = report ? buildSecurityFixSnippets(report.securityChecks) : null;
   const liveBrowserPage = browserResp?.ok ? browserResp.page : null;
   const firstScreen = liveBrowserPage?.firstScreen ?? null;
+  const previewFailureReason = (() => {
+    if (browserResp && !browserResp.ok) {
+      if (browserResp.error === "busy") {
+        return en
+          ? "Chromium worker is currently busy or rate-limited — click Retry capture."
+          : "Воркер Chromium занят или достигнут короткий лимит — нажмите «Повторить снимок».";
+      }
+      return en ? "Chromium preview worker returned an error." : "Воркер Chromium не смог завершить снимок.";
+    }
+    const navIssue = liveBrowserPage?.issues.find((item) => item.kind === "navigation_failed");
+    if (navIssue?.detail) return navIssue.detail;
+    if (navIssue) {
+      return en
+        ? "Headless Chromium failed while loading the document."
+        : "Headless Chromium не смог завершить загрузку документа.";
+    }
+    return null;
+  })();
 
   const runtimeIssuesTotal =
     (report?.findings.length ?? 0) + (liveBrowserPage?.issues.length ?? 0);
@@ -662,7 +681,13 @@ export function PublicUrlAudit({
                 <>
                   <div className="mt-2 font-display text-xl font-bold text-[#B5B1A7]">—</div>
                   <p className="mt-1 text-xs text-[#8E8B82]">
-                    {en ? "Preview skipped or unavailable" : "Снимок пропущен или недоступен"}
+                    {previewFailureReason
+                      ? en
+                        ? "Capture interrupted (click to retry)"
+                        : "Сбой захвата (нажмите для повтора)"
+                      : en
+                        ? "Preview skipped or unavailable"
+                        : "Снимок пропущен или недоступен"}
                   </p>
                 </>
               )}
@@ -714,8 +739,19 @@ export function PublicUrlAudit({
             ) : firstScreen ? (
               <FirstScreenPinViewer firstScreen={firstScreen} url={report.finalUrl} lang={lang} />
             ) : (
-              <div className="rounded-2xl border border-[#F4F0E8]/14 bg-[#0D1321] p-5 text-sm text-[#B5B1A7]">
-                {t.uxUnavailable}
+              <div className="space-y-3 rounded-2xl border border-[#F4F0E8]/14 bg-[#0D1321] p-5 text-sm text-[#B5B1A7]">
+                <p>{previewFailureReason ?? t.uxUnavailable}</p>
+                {report.status >= 200 && report.status < 300 && !report.urlParametersStripped && (
+                  <button
+                    type="button"
+                    data-testid="retry-browser-preview"
+                    onClick={() => void runBrowserPreview(report.finalUrl)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#FFB45B]/50 bg-[#FFB45B]/15 px-3.5 py-2 font-mono text-xs font-semibold text-[#FFB45B] transition hover:bg-[#FFB45B] hover:text-[#101625]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{en ? "Retry 1280×800 capture" : "Повторить снимок 1280×800"}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -196,8 +196,8 @@ export function evaluateFirstScreenUx(
       titleEn: `Horizontal overflow detected (+${Math.round(snapshot.horizontalOverflowPx)}px)`,
       detailRu: "Ширина контента превышает окно 1280px, появляется горизонтальный скролл.",
       detailEn: "Page content overflows the 1280px viewport horizontally.",
-      fixRu: "Проверьте контейнеры без `overflow-x-clip` или фиксированные ширины и замените их на гибкие.",
-      fixEn: "Audit wide containers/transforms and constrain with responsive sizing or `overflow-x-clip`.",
+      fixRu: "Проверьте контейнеры без overflow-x-clip или фиксированные ширины и замените их на гибкие.",
+      fixEn: "Audit wide containers/transforms and constrain with responsive sizing or overflow-x-clip.",
     });
   }
 
@@ -213,10 +213,10 @@ export function evaluateFirstScreenUx(
       hPct: 14,
       titleRu: `Битые изображения на странице (${snapshot.brokenImageCount})`,
       titleEn: `Broken images rendered on page (${snapshot.brokenImageCount})`,
-      detailRu: "Chromium зафиксировал теги `<img>`, у которых не загрузился графический ресурс.",
-      detailEn: "Chromium found visible `<img>` elements whose image asset failed to load.",
+      detailRu: "Chromium зафиксировал теги <img>, у которых не загрузился графический ресурс.",
+      detailEn: "Chromium found visible <img> elements whose image asset failed to load.",
       fixRu: "Проверьте пути к изображениям и ответы сервера для статических ассетов.",
-      fixEn: "Fix broken asset paths or missing static files referenced by `<img>` tags.",
+      fixEn: "Fix broken asset paths or missing static files referenced by <img> tags.",
     });
   }
 
@@ -234,8 +234,8 @@ export function evaluateFirstScreenUx(
       titleEn: "Incomplete preview metadata (OG / description / lang)",
       detailRu: `Статус: lang=${snapshot.langAttr || "—"}, description=${snapshot.hasMetaDescription ? "ok" : "нет"}, og:image=${snapshot.hasOgImage ? "ok" : "нет"}.`,
       detailEn: `Status: lang=${snapshot.langAttr || "missing"}, description=${snapshot.hasMetaDescription ? "ok" : "missing"}, og:image=${snapshot.hasOgImage ? "ok" : "missing"}.`,
-      fixRu: "Добавьте `meta[name=description]`, `og:image` и корректный `<html lang>` для предпросмотра ссылок в Telegram/Slack.",
-      fixEn: "Configure `<html lang>`, meta description, and `og:image` so shared links render rich previews.",
+      fixRu: "Добавьте meta[name=description], og:image и корректный <html lang> для предпросмотра ссылок в Telegram/Slack.",
+      fixEn: "Configure <html lang>, meta description, and og:image so shared links render rich previews.",
     });
   }
 

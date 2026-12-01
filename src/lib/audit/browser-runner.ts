@@ -26,6 +26,15 @@ async function denyProxy(): Promise<{ server: Server; address: string }> {
   const server = createServer((_request, response) => {
     response.writeHead(403, { Connection: "close" }).end();
   });
+  // Chromium uses HTTP CONNECT for HTTPS origins before Playwright's route handler can fulfill them;
+  // reply with explicit HTTP 403 on CONNECT instead of dropping raw TCP frames.
+  server.on("connect", (_request, socket) => {
+    socket.on("error", () => undefined);
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+  });
+  server.on("clientError", (_err, socket) => {
+    socket.destroy();
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -64,6 +73,9 @@ async function launchBrowser(proxy: string): Promise<Browser> {
       ...(serverless ? serverlessChromium.args : []),
       "--proxy-bypass-list=<-loopback>",
       "--disable-quic",
+      "--dns-prefetch-disable",
+      "--no-pings",
+      "--disable-features=PreconnectToSearch,NetworkPrediction,OptimizationHints,MediaRouter",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--disable-background-networking",
     ],
@@ -113,7 +125,7 @@ async function inspectPage(
   const requestLimit = publicPreview ? REQUEST_LIMIT : REQUEST_LIMIT;
   const pageBytes = publicPreview ? PAGE_BYTES : PAGE_BYTES;
   const resourceLimit = RESOURCE_LIMIT;
-  const deadline = AbortSignal.timeout(publicPreview ? 15_000 : 10_000);
+  const deadline = AbortSignal.timeout(publicPreview ? 18_000 : 10_000);
 
   try {
     context = await browser.newContext({
@@ -251,27 +263,36 @@ async function inspectPage(
       }
     });
 
+    let navigationErr: unknown = null;
     try {
-      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 8500 });
+      const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 10_500 });
       if (response) result.status = response.status();
-      if (result.status && result.status >= 200 && result.status < 300) {
-        await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
-        await page.waitForLoadState("networkidle", { timeout: 2200 }).catch(() => undefined);
-        await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
-        await page.waitForTimeout(350);
-        const rendered = new URL(page.url());
-        if (!publicPreview && rendered.origin === origin.origin) {
-          result.finalAddress = browserDisplayAddress(rendered.href);
-          const hrefs = await page.locator("a[href]").evaluateAll((elements) =>
-            elements.slice(0, 1000).flatMap((element) =>
-              element instanceof HTMLAnchorElement && !element.hasAttribute("download") ? [element.href] : []));
-          result.links = [...new Set(hrefs.map((link) => browserNavigationPath(link, rendered))
-            .filter((link): link is string => link !== null && link !== rendered.pathname))];
-        }
-        if (publicPreview) {
-          try {
-            const abortedList = Array.from(sandboxAbortedUrls);
-            const snapshot = await page.evaluate((abortedUrls: string[]): DomViewportSnapshot => {
+    } catch (cause) {
+      navigationErr = cause;
+    }
+
+    const committedOk =
+      Boolean(result.status && result.status >= 200 && result.status < 300) &&
+      (!navigationErr || (publicPreview && page.url() !== "about:blank"));
+
+    if (committedOk) {
+      await page.waitForLoadState("load", { timeout: 1800 }).catch(() => undefined);
+      await page.waitForLoadState("networkidle", { timeout: 2200 }).catch(() => undefined);
+      await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
+      await page.waitForTimeout(350);
+      const rendered = new URL(page.url());
+      if (!publicPreview && rendered.origin === origin.origin) {
+        result.finalAddress = browserDisplayAddress(rendered.href);
+        const hrefs = await page.locator("a[href]").evaluateAll((elements) =>
+          elements.slice(0, 1000).flatMap((element) =>
+            element instanceof HTMLAnchorElement && !element.hasAttribute("download") ? [element.href] : []));
+        result.links = [...new Set(hrefs.map((link) => browserNavigationPath(link, rendered))
+          .filter((link): link is string => link !== null && link !== rendered.pathname))];
+      }
+      if (publicPreview) {
+        try {
+          const abortedList = Array.from(sandboxAbortedUrls);
+          const snapshot = await page.evaluate((abortedUrls: string[]): DomViewportSnapshot => {
               const abortedSet = new Set(abortedUrls);
               const isVisible = (el: Element): boolean => {
                 const style = window.getComputedStyle(el);
@@ -319,13 +340,15 @@ async function inspectPage(
                 document.querySelectorAll('main button, main a[href], main [role="button"], section button, section a[href], button, a[href], [role="button"], input[type="submit"]')
               ).filter((el) => isVisible(el) && isStyledButtonOrCta(el));
 
-              // Fallback for minimal typography pages (like example.com) with a single <main> action link
+              // Fallback for compact action pills or minimal typography pages (e.g. nextjs.org copy button or example.com link)
               if (ctaCandidates.length === 0) {
-                ctaCandidates = Array.from(document.querySelectorAll("main a[href], body a[href]")).filter((el) => {
+                ctaCandidates = Array.from(
+                  document.querySelectorAll('main button, main [role="button"], main a[href], body a[href]')
+                ).filter((el) => {
                   if (!isVisible(el)) return false;
                   const r = el.getBoundingClientRect();
                   const inTopHeader = Boolean(el.closest("header")) && r.top < 64;
-                  return !inTopHeader && r.top >= 44 && r.top < 785 && r.width >= 40 && r.height >= 14;
+                  return !inTopHeader && r.top >= 44 && r.top < 785 && r.width >= 32 && r.height >= 14;
                 });
               }
               const uniqueCtas = Array.from(new Set(ctaCandidates)).slice(0, 10);
@@ -399,20 +422,23 @@ async function inspectPage(
               };
             }, abortedList);
 
-            const shotBuf = await page.screenshot({ type: "jpeg", quality: 78, fullPage: false });
-            const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
-            result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl, {
-              skippedRequests: result.skippedRequests,
-              limited: result.limited,
-            });
-          } catch {
-            // Keep runtime browser audit intact even if visual snapshot fails
-          }
+          const shotBuf = await page.screenshot({ type: "jpeg", quality: 78, fullPage: false });
+          const dataUrl = `data:image/jpeg;base64,${shotBuf.toString("base64")}`;
+          result.firstScreen = evaluateFirstScreenUx(snapshot, dataUrl, {
+            skippedRequests: result.skippedRequests,
+            limited: result.limited,
+          });
+        } catch {
+          // Keep runtime browser audit intact even if visual snapshot fails
         }
       }
-    } catch {
+    } else if (navigationErr) {
       if (!skippedNavigation && !result.limited && ![...issues.values()].some((issue) => issue.kind === "navigation_http")) {
-        add({ kind: "navigation_failed", address: result.finalAddress });
+        add({
+          kind: "navigation_failed",
+          address: result.finalAddress,
+          detail: displayError(navigationErr instanceof Error ? navigationErr.message : String(navigationErr)),
+        });
       }
     }
   } finally {
