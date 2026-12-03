@@ -419,7 +419,7 @@ export function PublicUrlAudit({
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} aria-busy={!ready || pending} className="space-y-3">
+        <form onSubmit={handleSubmit} aria-busy={pending} className="space-y-3">
           <label htmlFor="public-page-url" className="block font-mono text-xs uppercase tracking-wider text-[#B5B1A7]">
             {t.label}
           </label>
@@ -431,7 +431,7 @@ export function PublicUrlAudit({
               autoComplete="url"
               spellCheck={false}
               maxLength={2048}
-              disabled={!ready}
+              disabled={pending}
               aria-describedby="public-page-hint"
               aria-invalid={error === "invalid_url" || error === "restricted_url" ? true : undefined}
               value={url}
@@ -441,15 +441,15 @@ export function PublicUrlAudit({
             />
             <button
               type="submit"
-              disabled={!ready || pending}
+              disabled={pending}
               className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#FFB45B] px-6 text-sm font-bold text-[#101625] shadow-lg transition hover:bg-[#ffc37a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFB45B] disabled:cursor-wait disabled:opacity-70"
             >
-              {!ready || pending ? (
+              {pending ? (
                 <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
               ) : (
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>{!ready ? t.preparing : pending ? t.checking : t.submit}</span>
+              <span>{pending ? t.checking : t.submit}</span>
             </button>
           </div>
 

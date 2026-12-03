@@ -21,16 +21,33 @@ const mono = JetBrains_Mono({
   display: "swap",
 });
 
+const PUBLIC_ORIGIN = "https://pre-release-auditor.vercel.app";
+
 export async function generateMetadata(): Promise<Metadata> {
   const hdrs = await headers();
   const isEn = hdrs.get("x-auditor-lang") === "en";
+  const title = isEn
+    ? "Pre-Release Site Auditor — Chromium UX, OWASP Security & E2E Studio"
+    : "Проверка сайта перед релизом — Chromium UX, OWASP и E2E-аудитор";
+  const description = isEn
+    ? "One-click pre-release web diagnostic studio: headless Chromium 1280×800 first-screen UX pins, live OWASP security headers grade (A+..F), and interactive E2E regression stand."
+    : "Единая диагностическая студия проверки сайта перед релизом: рендер первого экрана 1280×800 в Chromium, живой OWASP-рейтинг безопасности (A+..F) и интерактивный E2E-стенд.";
   return {
-    title: isEn
-      ? "Pre-Release Site Auditor — Controlled Kaspian Flow Stand"
-      : "Проверка сайта перед релизом — Веб-аудитор",
-    description: isEn
-      ? "Shows on the controlled Kaspian Flow test stand whether a submitted lead is actually saved, whether public API fields match the contract, and whether HTTP security headers are set."
-      : "На контролируемом стенде Kaspian Flow показывает, сохранилась ли заявка после отправки формы, совпадает ли API с контрактом и выставлены ли защитные HTTP-настройки.",
+    metadataBase: new URL(PUBLIC_ORIGIN),
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      url: PUBLIC_ORIGIN,
+      siteName: "Pre-Release Site Auditor",
+      type: "website",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+    },
   };
 }
 
